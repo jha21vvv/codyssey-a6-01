@@ -1,0 +1,2132 @@
+================================================================================
+CODYSSEY A6-01 — PURE PRODUCTION SOURCE CODE (FOR GOOGLE NOTEBOOKLM)
+Included: src/*.py (with 2-tier comments) + runnable mission entrypoints
+Excluded: tests/, prompt templates, markdown guides
+================================================================================
+
+################################################################################
+# FILE: src/__init__.py
+################################################################################
+"""Mini NumPy Deep Learning Framework (AutoGrad, Layers, Optimizers, GradCheck, Data)."""
+
+from src.autograd import build_topo, run_backward, unbroadcast
+from src.data import DataLoader, download_mnist, load_mnist, make_xor_dataset, parse_idx_images, parse_idx_labels
+from src.grad_check import check_gradients, numerical_gradient, relative_error
+from src.layer import (
+    VALID_INITS,
+    CrossEntropyLoss,
+    Linear,
+    Module,
+    MSELoss,
+    ReLU,
+    Sequential,
+    Sigmoid,
+    Softmax,
+    init_weights,
+)
+from src.optimizer import SGD, Adam, Optimizer
+from src.tensor import Tensor
+
+__all__ = [
+    "Tensor",
+    "unbroadcast",
+    "build_topo",
+    "run_backward",
+    "VALID_INITS",
+    "init_weights",
+    "Module",
+    "Linear",
+    "ReLU",
+    "Sigmoid",
+    "Softmax",
+    "Sequential",
+    "MSELoss",
+    "CrossEntropyLoss",
+    "Optimizer",
+    "SGD",
+    "Adam",
+    "numerical_gradient",
+    "relative_error",
+    "check_gradients",
+    "DataLoader",
+    "make_xor_dataset",
+    "download_mnist",
+    "parse_idx_images",
+    "parse_idx_labels",
+    "load_mnist",
+]
+
+
+################################################################################
+# FILE: src/autograd.py
+################################################################################
+"""Reverse-mode automatic differentiation engine and broadcasting helpers."""
+
+# [1차]: 타입 힌트를 문자열처럼 지연 평가하여 순환 참조(circular import)를 방지합니다.
+# [2차]: 아직 작성되지 않은 설계도 이름(Tensor)을 미리 적어둘 수 있게 해주는 예약 스티커입니다.
+from __future__ import annotations
+
+# [1차]: 타입 검사 시점에만 쓰이는 TYPE_CHECKING과 컬렉션 타입 힌트를 임포트합니다.
+# [2차]: 코드 실행에는 방해가 안 되면서 개발자에게 자료형을 알려주는 안내 표지판을 가져옵니다.
+from typing import TYPE_CHECKING, List, Optional, Set, Tuple
+
+# [1차]: 다차원 배열 연산을 수행하는 NumPy 라이브러리를 np 별칭으로 임포트합니다.
+# [2차]: 파이썬에서 고속 행렬 계산을 대신해주는 공학용 슈퍼 계산기를 꺼냅니다.
+import numpy as np
+
+# [1차]: 정적 타입 검사기(mypy 등)가 돌 때만 Tensor 클래스를 임포트하여 런타임 순환 참조를 막습니다.
+# [2차]: 실제 영업시간에는 문을 닫아두고, 설계도 검사할 때만 잠깐 참고하는 비밀 문입니다.
+if TYPE_CHECKING:
+    from src.tensor import Tensor
+
+
+# [1차]: 브로드캐스팅으로 커진 기울기 배열(grad)을 원래 텐서 모양(target_shape)으로 축소하는 함수를 정의합니다.
+# [2차]: 순전파 때 복사해서 나눠 쓴 편향(b)의 책임(기울기)을 다시 한 곳으로 모으는 정산 함수입니다.
+def unbroadcast(grad: np.ndarray, target_shape: Tuple[int, ...]) -> np.ndarray:
+    """Reduce a broadcasted gradient back to ``target_shape`` by summing axes."""
+    # [1차]: 입력 기울기를 float64 형의 NumPy 배열로 안전하게 변환합니다.
+    # [2차]: 정밀한 소수점 계산을 위해 모든 숫자를 64비트 고정밀 저울 위에 올립니다.
+    grad_arr = np.asarray(grad, dtype=np.float64)
+
+    # [1차]: 원래 텐서가 스칼라(0차원, shape == ())였다면 모든 원소의 기울기를 하나로 합산해 반환합니다.
+    # [2차]: 원래 숫자 하나짜리 값이었다면 사방에 흩어진 기울기를 전부 한 바구니에 쏟아 합칩니다.
+    if target_shape == ():
+        return np.array(np.sum(grad_arr), dtype=np.float64)
+
+    # [1차]: 기울기 차원 수(ndim)가 목표 차원 수보다 큰 동안 맨 앞 축(axis=0)을 반복해서 합산합니다.
+    # [2차]: 배치 크기만큼 앞쪽에 불어난 층을 한 겹씩 압축해서 원래 차원 수로 맞춥니다.
+    while grad_arr.ndim > len(target_shape):
+        grad_arr = np.sum(grad_arr, axis=0)
+
+    # [1차]: 각 축을 순회하며 원래 크기가 1인데 확장된 축이 있으면 차원을 유지한 채(keepdims=True) 합산합니다.
+    # [2차]: 원래 1칸짜리였던 줄이 여러 칸으로 복사됐다면, 그 줄을 다시 1칸으로 꾹 눌러 합칩니다.
+    for axis, dim in enumerate(target_shape):
+        if dim == 1 and grad_arr.shape[axis] != 1:
+            grad_arr = np.sum(grad_arr, axis=axis, keepdims=True)
+
+    # [1차]: 최종 배열을 정확히 target_shape 형태로 보정하여 반환합니다.
+    # [2차]: 정산이 끝난 기울기 상자를 원래 텐서와 똑같은 규격의 포장 상자에 담아 돌려줍니다.
+    return grad_arr.reshape(target_shape)
+
+
+# [1차]: 최종 출력 노드(root)로부터 연결된 모든 부모 텐서를 위상 정렬 순서로 수집하는 함수를 정의합니다.
+# [2차]: 요리가 완성된 접시(root)에서 거꾸로 거슬러 올라가며 재료 손질 순서표를 작성하는 함수입니다.
+def build_topo(root: "Tensor") -> List["Tensor"]:
+    """Return all ancestor tensors in topological order using iterative DFS."""
+    # [1차]: 정렬된 텐서들을 순서대로 담을 리스트를 초기화합니다.
+    # [2차]: 완성된 작업 순서표를 적을 빈 노트를 펼칩니다.
+    topo: List["Tensor"] = []
+    # [1차]: 이미 방문한 텐서의 고유 메모리 주소(id)를 기록할 집합을 생성합니다.
+    # [2차]: 같은 노드를 두 번 방문하지 않도록 출석 체크 도장을 찍는 명부입니다.
+    visited: Set[int] = set()
+    # [1차]: 재귀 호출 대신 명시적 스택에 (노드, 자식 확장 여부) 튜플을 넣어 DFS를 준비합니다.
+    # [2차]: 깊은 그래프에서도 파이썬 재귀 한도에 걸리지 않도록 작업 대기 바구니(스택)를 직접 관리합니다.
+    stack: List[Tuple["Tensor", bool]] = [(root, False)]
+
+    # [1차]: 스택에 처리할 노드가 남아 있는 동안 반복 탐색합니다.
+    # [2차]: 대기 바구니가 완전히 빌 때까지 하나씩 꺼내서 처리합니다.
+    while stack:
+        # [1차]: 스택의 맨 위에서 현재 노드와 확장 완료 플래그를 꺼냅니다.
+        # [2차]: 바구니 맨 위에 올려둔 최근 작업표를 집어 듭니다.
+        node, expanded = stack.pop()
+        # [1차]: 텐서 객체의 고유 식별자(id)를 가져옵니다.
+        # [2차]: 같은 값이더라도 서로 다른 텐서를 구별하기 위해 주민등록번호(id)를 확인합니다.
+        node_id = id(node)
+        # [1차]: 이미 모든 부모(입력) 노드 탐색이 끝나고 돌아온 상태라면 topo 리스트에 기록합니다.
+        # [2차]: 재료 준비가 다 끝난 단계이므로 순서표에 최종 이름을 적습니다.
+        if expanded:
+            topo.append(node)
+            continue
+        # [1차]: 이미 방문한 노드라면 중복 탐색을 피하기 위해 건너뜁니다.
+        # [2차]: 출석 도장이 이미 찍혀 있으면 다시 세지 않고 넘어갑니다.
+        if node_id in visited:
+            continue
+        # [1차]: 현재 노드를 방문 완료 집합에 등록합니다.
+        # [2차]: 출석 명부에 도장을 쾅 찍습니다.
+        visited.add(node_id)
+        # [1차]: 부모 노드들이 먼저 처리된 뒤 자신을 기록하도록 (node, True)를 스택에 다시 넣습니다.
+        # [2차]: "재료 다 챙긴 뒤에 내 이름 적어줘"라는 예약표를 바구니에 먼저 깔아둡니다.
+        stack.append((node, True))
+        # [1차]: 현재 노드를 만든 입력 노드들(_prev) 중 미방문 노드를 스택에 추가합니다.
+        # [2차]: 이 연산에 들어간 재료들을 바구니 맨 위에 올려 먼저 조사하게 만듭니다.
+        for child in node._prev:
+            if id(child) not in visited:
+                stack.append((child, False))
+
+    # [1차]: 입력 노드에서 출력 노드 순서로 정렬된 리스트를 반환합니다.
+    # [2차]: 재료 → 중간 요리 → 최종 접시 순으로 깔끔하게 정리된 순서표를 반환합니다.
+    return topo
+
+
+# [1차]: root 텐서에서 시작해 전체 계산 그래프에 역전파를 실행하는 함수를 정의합니다.
+# [2차]: 최종 오차(Loss)의 책임을 거꾸로 전달하며 각 가중치의 수정 방향을 계산하는 엔진입니다.
+def run_backward(root: "Tensor", grad: Optional[np.ndarray] = None) -> None:
+    """Execute reverse-mode backpropagation starting from ``root``."""
+    # [1차]: 외부에서 초기 기울기(grad)가 주어지지 않으면 root와 같은 모양의 1 배열로 시작합니다.
+    # [2차]: 자기 자신(L)을 자기 자신(L)으로 미분하면 1(dL/dL = 1)이므로 출발 신호를 1로 켭니다.
+    if grad is None:
+        root_grad = np.ones_like(root.data, dtype=np.float64)
+    else:
+        # [1차]: 전달된 초기 기울기를 float64 배열로 변환하고 shape 일치 여부를 검증합니다.
+        # [2차]: 밖에서 넘겨준 시작 기울기의 상자 크기가 맞는지 자로 재서 확인합니다.
+        root_grad = np.asarray(grad, dtype=np.float64)
+        if root_grad.shape != root.data.shape:
+            raise ValueError(
+                f"Gradient shape {root_grad.shape} does not match tensor shape {root.data.shape}."
+            )
+
+    # [1차]: root까지의 위상 정렬 순서를 계산합니다.
+    # [2차]: 거꾸로 밟고 내려갈 계산 그래프 지도를 먼저 펼쳐둡니다.
+    topo = build_topo(root)
+    # [1차]: root 노드의 기울기에 초기 기울기를 누적(+)합니다.
+    # [2차]: 출발점의 기울기 통장에 시작 신호 1.0을 입금합니다.
+    root.grad = root.grad + root_grad
+
+    # [1차]: 위상 정렬의 역순(출력 → 입력)으로 순회하며 각 노드의 _backward() 클로저를 실행합니다.
+    # [2차]: 최종 결과에서 입력 방향으로 도미노를 쓰러뜨리며 연쇄 법칙(Chain Rule)을 전파합니다.
+    for node in reversed(topo):
+        node._backward()
+
+
+################################################################################
+# FILE: src/tensor.py
+################################################################################
+"""NumPy-backed Tensor with dynamic computational graph and AutoGrad."""
+
+# [1차]: 타입 힌트 지연 평가를 활성화하여 클래스 내부에서 자기 자신("Tensor")을 자연스럽게 참조합니다.
+# [2차]: 설계도 안에서 자기 자신의 이름을 미리 쓸 수 있게 해주는 예약 설정입니다.
+from __future__ import annotations
+
+# [1차]: 콜백 함수, 이터러블, 집합, 튜플, 유니온 타입 힌트를 임포트합니다.
+# [2차]: 각 변수에 어떤 자료형이 들어오는지 표시하는 안내 표지판 모음입니다.
+from typing import Callable, Iterable, Optional, Set, Tuple, Union
+
+# [1차]: 모든 텐서 연산의 실제 수치 계산을 담당하는 NumPy를 임포트합니다.
+# [2차]: 고속 행렬·배열 연산을 처리하는 공학용 계산기를 꺼냅니다.
+import numpy as np
+
+# [1차]: 역전파 실행 엔진(run_backward)과 브로드캐스팅 축소 함수(unbroadcast)를 임포트합니다.
+# [2차]: 계산 그래프를 거꾸로 밟고 내려가는 역전파 엔진과 기울기 정산 함수를 불러옵니다.
+from src.autograd import run_backward, unbroadcast
+
+# [1차]: Tensor 생성자나 연산자 인자로 허용되는 입력 타입 별칭을 정의합니다.
+# [2차]: 숫자, 리스트, NumPy 배열, Tensor 중 무엇이 들어와도 받아들이는 호환 규격표입니다.
+ArrayLike = Union["Tensor", np.ndarray, float, int, list, tuple]
+
+
+# [1차]: 데이터(data), 기울기(grad), 역전파 클로저(_backward)를 품은 자동 미분 텐서 클래스입니다.
+# [2차]: 숫자 덩어리(data) 옆에 미분 메모장(grad)과 "나를 만든 부모 노드 기록(_prev)"을 붙인 스마트 상자입니다.
+class Tensor:
+    """Multidimensional array wrapper supporting reverse-mode automatic differentiation."""
+
+    # [1차]: 데이터를 float64 NumPy 배열로 래핑하고 그래프 연결 정보(_prev, _op, _backward)를 초기화합니다.
+    # [2차]: 새 스마트 상자를 만들면서 알맹이(data), 빈 기울기 장부(grad), 출생 기록(_prev, _op)을 세팅합니다.
+    def __init__(
+        self,
+        data: ArrayLike,
+        _children: Iterable["Tensor"] = (),
+        _op: str = "",
+        requires_grad: bool = True,
+    ) -> None:
+        # [1차]: 이미 Tensor가 들어오면 내부 data 배열을 복사해 독립된 배열로 사용하고, 아니면 float64 배열로 변환합니다.
+        # [2차]: 기존 상자를 넣으면 알맹이만 복사해 새 상자에 담고, 일반 숫자/리스트면 64비트 행렬로 바꿉니다.
+        if isinstance(data, Tensor):
+            arr = data.data.copy()
+        else:
+            arr = np.asarray(data, dtype=np.float64)
+
+        # [1차]: 순전파 수치 데이터(data)와 동일한 shape의 0 기울기 배열(grad)을 생성합니다.
+        # [2차]: 실제 숫자(data)와 그 옆에 똑같은 크기의 빈 기울기 메모장(grad)을 붙입니다.
+        self.data: np.ndarray = arr
+        self.grad: np.ndarray = np.zeros_like(self.data, dtype=np.float64)
+        # [1차]: 기본 _backward는 아무 일도 하지 않는 빈 함수이며, 연산 결과 텐서에서 클로저로 교체됩니다.
+        # [2차]: 출발 노드(잎 노드)는 더 거슬러 올라갈 부모가 없으므로 빈 역전파 함수를 달아둡니다.
+        self._backward: Callable[[], None] = lambda: None
+        # [1차]: 이 텐서를 생성한 부모 텐서들을 집합(set)으로 보관합니다.
+        # [2차]: 나를 만들어 낸 재료 상자들의 명단(족보)을 저장합니다.
+        self._prev: Set["Tensor"] = set(_children)
+        # [1차]: 디버깅·시각화용 연산자 이름 문자열을 저장합니다.
+        # [2차]: "내가 덧셈(+)으로 태어났는지 곱셈(*)으로 태어났는지" 이름표를 붙입니다.
+        self._op: str = _op
+        # [1차]: 역전파 시 이 텐서의 기울기를 계산·누적할지 여부를 불리언으로 저장합니다.
+        # [2차]: 학습시켜야 할 가중치면 True, 고정 상수나 입력 데이터면 False로 스위치를 맞춥니다.
+        self.requires_grad: bool = bool(requires_grad)
+
+    # [1차]: 내부 NumPy 배열의 shape 튜플을 읽기 전용 프로퍼티로 노출합니다.
+    # [2차]: 상자의 가로×세로 규격을 바로 물어볼 수 있는 단축 창구입니다.
+    @property
+    def shape(self) -> Tuple[int, ...]:
+        return self.data.shape
+
+    # [1차]: 텐서의 차원 수(ndim)를 반환합니다.
+    # [2차]: 이 배열이 1차원(줄)인지 2차원(표)인지 몇 차원인지 알려줍니다.
+    @property
+    def ndim(self) -> int:
+        return self.data.ndim
+
+    # [1차]: 텐서 내 전체 원소 개수(size)를 반환합니다.
+    # [2차]: 상자 안에 숫자가 총 몇 칸 들어있는지 알려줍니다.
+    @property
+    def size(self) -> int:
+        return self.data.size
+
+    # [1차]: 내부 배열의 데이터 타입(dtype)을 반환합니다.
+    # [2차]: 상자 속 숫자의 정밀도(float64 등)를 확인합니다.
+    @property
+    def dtype(self) -> np.dtype:
+        return self.data.dtype
+
+    # [1차]: .T 프로퍼티로 행렬 전치(transpose)를 간편하게 호출합니다.
+    # [2차]: 행과 열을 뒤집는 전치 연산을 짧은 별명(.T)으로 제공합니다.
+    @property
+    def T(self) -> "Tensor":
+        return self.transpose()
+
+    # [1차]: 원소가 1개인 스칼라 텐서에서 순수 Python float 값을 꺼냅니다.
+    # [2차]: 손실값(Loss)처럼 숫자 1개만 든 상자에서 진짜 실수 숫자만 쏙 빼냅니다.
+    def item(self) -> float:
+        return float(self.data.item())
+
+    # [1차]: 누적된 기울기(grad)를 0 배열로 초기화합니다.
+    # [2차]: 다음 학습 단계를 위해 기울기 메모장을 지우개로 깨끗이 비웁니다.
+    def zero_grad(self) -> None:
+        self.grad = np.zeros_like(self.data, dtype=np.float64)
+
+    # [1차]: 현재 텐서에서 시작해 autograd.run_backward로 전체 그래프에 역전파를 수행합니다.
+    # [2차]: 이 텐서를 출발점으로 삼아 "기울기 도미노 쓰러뜨리기" 버튼을 누릅니다.
+    def backward(self, grad: Optional[np.ndarray] = None) -> None:
+        run_backward(self, grad=grad)
+
+    # [1차]: 일반 파이썬 숫자나 NumPy 배열을 requires_grad=False인 Tensor로 감싸는 헬퍼입니다.
+    # [2차]: 맨손으로 들어온 상수 숫자(예: 2.0)에도 임시 Tensor 상자를 씌워 연산을 통일합니다.
+    @staticmethod
+    def _ensure_tensor(other: ArrayLike) -> "Tensor":
+        if isinstance(other, Tensor):
+            return other
+        return Tensor(other, requires_grad=False)
+
+    # [1차]: 텐서 덧셈(+) 순전파와 브로드캐스팅을 지원하는 역전파 클로저를 정의합니다.
+    # [2차]: 두 상자를 더할 때, 역전파에서는 위에서 내려온 기울기를 양쪽 부모에게 그대로(1배) 전달합니다.
+    def __add__(self, other: ArrayLike) -> "Tensor":
+        other_t = self._ensure_tensor(other)
+        out = Tensor(
+            self.data + other_t.data,
+            _children=(self, other_t),
+            _op="+",
+            requires_grad=self.requires_grad or other_t.requires_grad,
+        )
+
+        # [1차]: 덧셈의 국소 미분은 1이므로 out.grad를 각 입력 shape에 맞게 unbroadcast하여 누적합니다.
+        # [2차]: 더하기는 기울기 배달부 역할이라 받은 기울기를 크기만 맞춰 양쪽에 더해줍니다.
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + unbroadcast(out.grad, self.shape)
+            if other_t.requires_grad:
+                other_t.grad = other_t.grad + unbroadcast(out.grad, other_t.shape)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 숫자 + Tensor 형태의 우측 덧셈을 지원합니다.
+    # [2차]: 2.0 + x 처럼 상수가 왼쪽에 와도 자연스럽게 더해지도록 연결합니다.
+    def __radd__(self, other: ArrayLike) -> "Tensor":
+        return self._ensure_tensor(other) + self
+
+    # [1차]: 단항 부호 반전(-x) 순전파와 역전파(-out.grad)를 구현합니다.
+    # [2차]: 숫자에 마이너스를 붙이면 기울기 방향도 반대로 뒤집어 전달합니다.
+    def __neg__(self) -> "Tensor":
+        out = Tensor(
+            -self.data,
+            _children=(self,),
+            _op="neg",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad - out.grad
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 뺄셈(a - b)을 a + (-b)로 분해해 기존 덧셈·부호반전 그래프를 재사용합니다.
+    # [2차]: 뺄셈은 "부호 뒤집어 더하기"로 처리해 중복 코드를 없앱니다.
+    def __sub__(self, other: ArrayLike) -> "Tensor":
+        return self + (-self._ensure_tensor(other))
+
+    # [1차]: 숫자 - Tensor 형태의 우측 뺄셈을 지원합니다.
+    # [2차]: 10.0 - x 처럼 상수가 앞에 있을 때도 정확히 계산합니다.
+    def __rsub__(self, other: ArrayLike) -> "Tensor":
+        return self._ensure_tensor(other) + (-self)
+
+    # [1차]: 원소별 곱셈(*) 순전파와 곱셈 미분 법칙(d(ab)/da = b, d(ab)/db = a) 역전파를 구현합니다.
+    # [2차]: 곱하기의 역전파는 "상대방의 값"을 곱해서 기울기를 되돌려주는 스위치 규칙입니다.
+    def __mul__(self, other: ArrayLike) -> "Tensor":
+        other_t = self._ensure_tensor(other)
+        out = Tensor(
+            self.data * other_t.data,
+            _children=(self, other_t),
+            _op="*",
+            requires_grad=self.requires_grad or other_t.requires_grad,
+        )
+
+        # [1차]: 연쇄 법칙에 따라 각 피연산자에 상대방 값 * out.grad를 unbroadcast하여 누적합니다.
+        # [2차]: a의 기울기엔 b를, b의 기울기엔 a를 곱해 원래 모양으로 정산해 더합니다.
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + unbroadcast(other_t.data * out.grad, self.shape)
+            if other_t.requires_grad:
+                other_t.grad = other_t.grad + unbroadcast(self.data * out.grad, other_t.shape)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 숫자 * Tensor 형태의 우측 곱셈을 지원합니다.
+    # [2차]: 3.0 * x 처럼 상수가 왼쪽에 와도 동작하게 합니다.
+    def __rmul__(self, other: ArrayLike) -> "Tensor":
+        return self._ensure_tensor(other) * self
+
+    # [1차]: 원소별 나눗셈(a / b) 순전파와 몫의 미분(1/b, -a/b^2) 역전파를 구현합니다.
+    # [2차]: 분자는 1/분모 만큼, 분모는 -분자/(분모²) 만큼 기울기를 받습니다.
+    def __truediv__(self, other: ArrayLike) -> "Tensor":
+        other_t = self._ensure_tensor(other)
+        out = Tensor(
+            self.data / other_t.data,
+            _children=(self, other_t),
+            _op="/",
+            requires_grad=self.requires_grad or other_t.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + unbroadcast(out.grad / other_t.data, self.shape)
+            if other_t.requires_grad:
+                grad_other = -out.grad * self.data / (other_t.data ** 2)
+                other_t.grad = other_t.grad + unbroadcast(grad_other, other_t.shape)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 숫자 / Tensor 형태의 우측 나눗셈을 지원합니다.
+    # [2차]: 1.0 / x 같은 역수 계산도 자동 미분되도록 연결합니다.
+    def __rtruediv__(self, other: ArrayLike) -> "Tensor":
+        return self._ensure_tensor(other) / self
+
+    # [1차]: 스칼라 거듭제곱(x ** p) 순전파와 멱함수 미분(p * x^(p-1)) 역전파를 구현합니다.
+    # [2차]: 지수(p)를 앞으로 내리고 차수를 1 낮추는 고등학교 미분 공식을 코드로 옮겼습니다.
+    def __pow__(self, exponent: Union[int, float]) -> "Tensor":
+        # [1차]: 지수가 정수/실수가 아니면 TypeError를 발생시켜 잘못된 사용을 방어합니다.
+        # [2차]: 문자열 같은 이상한 지수가 들어오면 즉시 막습니다.
+        if not isinstance(exponent, (int, float)):
+            raise TypeError("Tensor power only supports int or float scalar exponents.")
+        out = Tensor(
+            self.data ** exponent,
+            _children=(self,),
+            _op=f"**{exponent}",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                local_grad = exponent * (self.data ** (exponent - 1))
+                self.grad = self.grad + local_grad * out.grad
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 행렬 곱(MatMul, @) 순전파와 1D·2D·배치 행렬 곱 역전파를 구현합니다.
+    # [2차]: 신경망 Linear 레이어의 심장인 행렬 곱셈과, 전치 행렬을 곱해 기울기를 되돌리는 공식입니다.
+    def matmul(self, other: ArrayLike) -> "Tensor":
+        other_t = self._ensure_tensor(other)
+        out = Tensor(
+            np.matmul(self.data, other_t.data),
+            _children=(self, other_t),
+            _op="@",
+            requires_grad=self.requires_grad or other_t.requires_grad,
+        )
+
+        # [1차]: Y = A @ B 에서 dL/dA = dL/dY @ B^T, dL/dB = A^T @ dL/dY (1D 벡터 내적/외적 분기 포함)를 계산합니다.
+        # [2차]: 왼쪽 행렬의 기울기는 오른쪽 행렬을 뒤집어(전치) 뒤에 곱하고, 오른쪽 기울기는 왼쪽을 뒤집어 앞에 곱합니다.
+        def _backward() -> None:
+            if self.requires_grad:
+                if self.ndim == 1 and other_t.ndim == 1:
+                    grad_self = out.grad * other_t.data
+                elif other_t.ndim == 1:
+                    grad_self = np.outer(out.grad, other_t.data) if self.ndim == 2 else np.expand_dims(out.grad, -1) * other_t.data
+                else:
+                    grad_self = np.matmul(out.grad, np.swapaxes(other_t.data, -1, -2))
+                self.grad = self.grad + unbroadcast(grad_self, self.shape)
+
+            if other_t.requires_grad:
+                if self.ndim == 1 and other_t.ndim == 1:
+                    grad_other = out.grad * self.data
+                elif self.ndim == 1:
+                    grad_other = np.outer(self.data, out.grad) if other_t.ndim == 2 else np.expand_dims(self.data, -1) * np.expand_dims(out.grad, -2)
+                else:
+                    grad_other = np.matmul(np.swapaxes(self.data, -1, -2), out.grad)
+                other_t.grad = other_t.grad + unbroadcast(grad_other, other_t.shape)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 파이썬 @ 연산자를 matmul 메서드에 바인딩합니다.
+    # [2차]: A.matmul(B) 대신 깔끔하게 A @ B로 쓸 수 있게 연결합니다.
+    def __matmul__(self, other: ArrayLike) -> "Tensor":
+        return self.matmul(other)
+
+    # [1차]: NumPy 배열 @ Tensor 형태의 우측 행렬 곱을 지원합니다.
+    # [2차]: 일반 NumPy 행렬이 왼쪽에 와도 @ 연산이 자동 미분되게 합니다.
+    def __rmatmul__(self, other: ArrayLike) -> "Tensor":
+        return self._ensure_tensor(other).matmul(self)
+
+    # [1차]: 지정 축 합계(sum) 순전파와 브로드캐스트 복원 역전파를 구현합니다.
+    # [2차]: 여러 숫자를 하나로 합쳤으니, 역전파에서는 합계의 기울기를 원래 모든 칸에 똑같이 나눠 복사합니다.
+    def sum(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdims: bool = False) -> "Tensor":
+        out = Tensor(
+            np.sum(self.data, axis=axis, keepdims=keepdims),
+            _children=(self,),
+            _op="sum",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if not self.requires_grad:
+                return
+            grad = out.grad
+            # [1차]: keepdims=False로 사라진 축들을 expand_dims로 복원한 뒤 원래 shape로 브로드캐스트합니다.
+            # [2차]: 합계 내면서 납작해진 차원을 다시 부풀려 원래 상자 크기에 맞게 기울기를 채워 넣습니다.
+            if axis is not None and not keepdims:
+                axes = (axis,) if isinstance(axis, int) else axis
+                normalized_axes = sorted(ax % self.ndim for ax in axes)
+                for ax in normalized_axes:
+                    grad = np.expand_dims(grad, axis=ax)
+            self.grad = self.grad + np.broadcast_to(grad, self.shape)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 지정 축 평균(mean)을 sum / 원소 개수로 합성해 기존 연산의 역전파를 재사용합니다.
+    # [2차]: 평균은 "합계 나누기 개수"이므로 sum과 나눗셈을 조합해 간결하게 미분합니다.
+    def mean(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdims: bool = False) -> "Tensor":
+        if axis is None:
+            denom = float(self.size)
+        elif isinstance(axis, int):
+            denom = float(self.shape[axis])
+        else:
+            denom = float(np.prod([self.shape[ax] for ax in axis]))
+        return self.sum(axis=axis, keepdims=keepdims) / denom
+
+    # [1차]: 원소 순서를 유지한 채 차원 모양만 바꾸는 reshape 순전파·역전파를 구현합니다.
+    # [2차]: 숫자 배열의 포장 모양만 바꾸므로, 역전파 때도 기울기를 원래 포장 모양으로 되돌려줍니다.
+    def reshape(self, *shape: int) -> "Tensor":
+        target_shape = shape[0] if len(shape) == 1 and isinstance(shape[0], tuple) else shape
+        out = Tensor(
+            self.data.reshape(target_shape),
+            _children=(self,),
+            _op="reshape",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + out.grad.reshape(self.shape)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 축 순서를 바꾸는 transpose 순전파와 역순열(inv_perm)로 되돌리는 역전파를 구현합니다.
+    # [2차]: 표의 가로·세로를 뒤집었으니, 기울기도 똑같이 다시 뒤집어 원래 자리에 꽂아줍니다.
+    def transpose(self, *axes: int) -> "Tensor":
+        perm = None if len(axes) == 0 else (axes[0] if len(axes) == 1 and isinstance(axes[0], tuple) else axes)
+        out = Tensor(
+            np.transpose(self.data, axes=perm),
+            _children=(self,),
+            _op="transpose",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if not self.requires_grad:
+                return
+            if perm is None:
+                self.grad = self.grad + np.transpose(out.grad)
+            else:
+                inv_perm = np.argsort(perm)
+                self.grad = self.grad + np.transpose(out.grad, axes=inv_perm)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 자연지수 함수 exp(x) 순전파와 자기 자신이 도함수인(exp(x) * out.grad) 역전파를 구현합니다.
+    # [2차]: e^x는 미분해도 그대로 e^x이므로 계산해 둔 값을 그대로 곱해 기울기를 넘깁니다.
+    def exp(self) -> "Tensor":
+        exp_data = np.exp(self.data)
+        out = Tensor(
+            exp_data,
+            _children=(self,),
+            _op="exp",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + exp_data * out.grad
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 자연로그 함수 log(x) 순전파와 도함수 (1 / x) 역전파를 구현합니다.
+    # [2차]: ln(x)를 미분하면 1/x이므로 위에서 온 기울기를 x로 나누어 전달합니다.
+    def log(self) -> "Tensor":
+        out = Tensor(
+            np.log(self.data),
+            _children=(self,),
+            _op="log",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + (out.grad / self.data)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: ReLU(max(0, x)) 순전파와 양수 구간 마스크(x > 0) 기반 역전파를 구현합니다.
+    # [2차]: 0보다 큰 신호는 통과시키고 음수는 차단하는 밸브라, 역전파 때도 열려 있던 칸만 기울기를 통과시킵니다.
+    def relu(self) -> "Tensor":
+        mask = (self.data > 0).astype(np.float64)
+        out = Tensor(
+            np.maximum(0.0, self.data),
+            _children=(self,),
+            _op="relu",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + mask * out.grad
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 양수·음수 분기 계산으로 오버플로를 방어한 Sigmoid 순전파와 s*(1-s) 역전파를 구현합니다.
+    # [2차]: 어떤 숫자든 0~1 사이 확률로 눌러 담되, -1000 같은 극단값에서도 에러가 나지 않게 구간을 나눠 계산합니다.
+    def sigmoid(self) -> "Tensor":
+        pos_mask = self.data >= 0
+        sig = np.empty_like(self.data, dtype=np.float64)
+        sig[pos_mask] = 1.0 / (1.0 + np.exp(-self.data[pos_mask]))
+        exp_neg = np.exp(self.data[~pos_mask])
+        sig[~pos_mask] = exp_neg / (1.0 + exp_neg)
+
+        out = Tensor(
+            sig,
+            _children=(self,),
+            _op="sigmoid",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                self.grad = self.grad + (sig * (1.0 - sig)) * out.grad
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 최댓값 차감 안정화 Softmax 순전파와 벡터-야코비안 곱(VJP) 역전파를 구현합니다.
+    # [2차]: 점수들을 합이 1인 확률로 변환할 때 지수 폭주를 막기 위해 최댓값을 먼저 빼고, 깔끔한 내적 공식으로 역전파합니다.
+    def softmax(self, axis: int = -1) -> "Tensor":
+        shifted = self.data - np.max(self.data, axis=axis, keepdims=True)
+        exps = np.exp(shifted)
+        probs = exps / np.sum(exps, axis=axis, keepdims=True)
+
+        out = Tensor(
+            probs,
+            _children=(self,),
+            _op="softmax",
+            requires_grad=self.requires_grad,
+        )
+
+        def _backward() -> None:
+            if self.requires_grad:
+                dot = np.sum(out.grad * probs, axis=axis, keepdims=True)
+                self.grad = self.grad + probs * (out.grad - dot)
+
+        out._backward = _backward
+        return out
+
+    # [1차]: 디버깅 시 텐서의 모양, 생성 연산자, 미분 추적 여부를 한눈에 볼 수 있게 문자열로 표현합니다.
+    # [2차]: print(tensor) 했을 때 상자 겉면의 요약 라벨을 보기 좋게 출력합니다.
+    def __repr__(self) -> str:
+        return f"Tensor(shape={self.shape}, op='{self._op}', requires_grad={self.requires_grad})"
+
+
+################################################################################
+# FILE: src/layer.py
+################################################################################
+"""Neural network layers, weight initialization strategies, and loss functions."""
+
+# [1차]: 타입 어노테이션 지연 평가를 활성화합니다.
+# [2차]: 타입 이름표를 나중에 해석하도록 미뤄두는 안전 설정입니다.
+from __future__ import annotations
+
+# [1차]: 리스트, 옵션, 튜플, 유니온 타입 힌트를 임포트합니다.
+# [2차]: 함수 입력과 출력의 자료형을 명확히 알리는 표지판입니다.
+from typing import List, Optional, Tuple, Union
+
+# [1차]: 난수 생성 및 수치 배열 연산을 위해 NumPy를 임포트합니다.
+# [2차]: 가중치 초기화 주사위와 행렬 계산을 담당하는 공학용 계산기입니다.
+import numpy as np
+
+# [1차]: 레이어 간 데이터를 주고받는 Tensor 클래스를 임포트합니다.
+# [2차]: 레이어 사이를 흐르는 자동 미분 스마트 상자(Tensor)를 불러옵니다.
+from src.tensor import Tensor
+
+# [1차]: 지원하는 4가지 가중치 초기화 전략 이름 상수 튜플입니다.
+# [2차]: 메뉴판에 등록된 공식 초기화 옵션 4종(Zero, Random, He, Xavier)입니다.
+VALID_INITS = ("zero", "random", "he", "xavier")
+
+
+# [1차]: 지정된 모드(zero/random/he/xavier)로 (in_features, out_features) 가중치 행렬을 생성합니다.
+# [2차]: 신경망 층을 시작할 때 가중치 숫자들을 어떤 규칙으로 뽑아 채울지 결정하는 공장 함수입니다.
+def init_weights(
+    in_features: int,
+    out_features: int,
+    mode: str = "he",
+    seed: Optional[int] = None,
+) -> np.ndarray:
+    """Create a weight matrix of shape ``(in_features, out_features)``."""
+    # [1차]: 입력·출력 뉴런 수가 양의 정수가 아니면 ValueError를 발생시킵니다.
+    # [2차]: 뉴런 개수가 0 이하인 층은 존재할 수 없으므로 즉시 차단합니다.
+    if in_features <= 0 or out_features <= 0:
+        raise ValueError("in_features and out_features must be positive integers.")
+
+    # [1차]: 모드 문자열을 소문자·공백 제거로 정규화한 뒤 허용 목록에 있는지 검증합니다.
+    # [2차]: "He "처럼 대문자나 공백이 섞여도 알아듣되, 메뉴판에 없는 이름은 거절합니다.
+    mode_key = mode.lower().strip()
+    if mode_key not in VALID_INITS:
+        raise ValueError(f"Unsupported init mode '{mode}'. Choose from {VALID_INITS}.")
+
+    # [1차]: 재현 가능한 난수 생성기(default_rng)와 가중치 모양 튜플을 준비합니다.
+    # [2차]: 같은 시드면 언제나 똑같은 숫자가 나오는 공정한 주사위를 준비합니다.
+    rng = np.random.default_rng(seed)
+    shape = (in_features, out_features)
+
+    # [1차]: Zero 초기화 — 모든 가중치를 0.0으로 채웁니다(대칭성 붕괴 실패 실험용).
+    # [2차]: 모든 뉴런에 똑같이 0을 나눠주어 모두가 같은 답만 내는 "복제 인간 문제"를 재현합니다.
+    if mode_key == "zero":
+        return np.zeros(shape, dtype=np.float64)
+    # [1차]: Random 초기화 — 표준정규분포 N(0, 1)에서 가중치를 샘플링합니다.
+    # [2차]: 층 크기를 고려하지 않고 무작위로 표준정규분포 숫자를 뽑아 넣습니다.
+    if mode_key == "random":
+        return rng.standard_normal(shape).astype(np.float64)
+    # [1차]: He 초기화 — ReLU용 N(0, sqrt(2 / n_in)) 분포에서 샘플링합니다.
+    # [2차]: ReLU가 음수 절반을 0으로 꺼버리는 손실을 분자 2로 정확히 보정해 신호 크기를 일정하게 유지합니다.
+    if mode_key == "he":
+        std = np.sqrt(2.0 / in_features)
+        return rng.normal(0.0, std, size=shape).astype(np.float64)
+    # [1차]: Xavier 초기화 — Sigmoid/Tanh용 N(0, sqrt(2 / (n_in + n_out))) 분포에서 샘플링합니다.
+    # [2차]: 입력과 출력 뉴런 수의 평균에 맞춰 보폭을 조절해 Sigmoid 포화를 방지합니다.
+    if mode_key == "xavier":
+        std = np.sqrt(2.0 / (in_features + out_features))
+        return rng.normal(0.0, std, size=shape).astype(np.float64)
+
+    raise ValueError(f"Unhandled init mode: {mode_key}")
+
+
+# [1차]: 모든 신경망 레이어와 컨테이너가 상속하는 공통 기반 클래스입니다.
+# [2차]: 어떤 레고 블록(레이어)이든 서로 끼워 맞출 수 있도록 규격을 통일한 기본 설계도입니다.
+class Module:
+    """Base class for all neural network layers and containers."""
+
+    # [1차]: layer(x)처럼 객체를 함수처럼 호출하면 내부적으로 forward(x)를 실행합니다.
+    # [2차]: 블록에 재료를 넣으면 자동으로 정해진 가공(forward)을 수행하도록 연결합니다.
+    def __call__(self, *args, **kwargs) -> Tensor:
+        return self.forward(*args, **kwargs)
+
+    # [1차]: 각 하위 레이어가 반드시 구현해야 하는 순전파 인터페이스입니다.
+    # [2차]: 각 레고 블록이 입력을 어떻게 변환할지 구체적으로 작성하는 자리입니다.
+    def forward(self, *args, **kwargs) -> Tensor:
+        raise NotImplementedError("Subclasses must implement forward().")
+
+    # [1차]: 학습 가능한 파라미터 Tensor 목록을 반환합니다(기본값은 빈 리스트).
+    # [2차]: 활성화 함수처럼 가중치가 없는 블록은 빈 명단을 돌려줍니다.
+    def parameters(self) -> List[Tensor]:
+        return []
+
+    # [1차]: (파라미터 이름, Tensor) 쌍 목록을 반환해 Gradient Checking 리포트에 활용합니다.
+    # [2차]: 각 가중치에 이름표를 붙여 건강검진표에 표시할 수 있게 합니다.
+    def named_parameters(self, prefix: str = "") -> List[Tuple[str, Tensor]]:
+        return []
+
+    # [1차]: 모듈이 보유한 모든 파라미터의 기울기를 0으로 초기화합니다.
+    # [2차]: 블록 안의 모든 가중치 메모장을 한 번에 지웁니다.
+    def zero_grad(self) -> None:
+        for param in self.parameters():
+            param.zero_grad()
+
+
+# [1차]: 완전 연결 선형 변환(y = x @ W + b)을 수행하는 Linear 레이어입니다.
+# [2차]: 입력 특징들에 가중치(W)를 곱하고 편향(b)을 더해 다음 층으로 전달하는 핵심 신경망 블록입니다.
+class Linear(Module):
+    """Fully connected affine layer: ``y = x @ W + b``."""
+
+    # [1차]: 입출력 차원, 초기화 방식, 편향 사용 여부, 시드를 받아 weight/bias Tensor를 생성합니다.
+    # [2차]: 선택한 초기화 규칙으로 가중치 표(W)를 만들고, 편향(b)은 0으로 시작해 등록합니다.
+    def __init__(
+        self,
+        in_features: int,
+        out_features: int,
+        init: str = "he",
+        bias: bool = True,
+        seed: Optional[int] = None,
+    ) -> None:
+        self.in_features = in_features
+        self.out_features = out_features
+        self.init_mode = init.lower().strip()
+        self.use_bias = bias
+
+        w_data = init_weights(in_features, out_features, mode=self.init_mode, seed=seed)
+        self.weight = Tensor(w_data, requires_grad=True)
+        self.bias: Optional[Tensor] = (
+            Tensor(np.zeros((1, out_features), dtype=np.float64), requires_grad=True)
+            if bias
+            else None
+        )
+
+    # [1차]: 입력 텐서 x와 가중치의 행렬 곱 후 편향을 브로드캐스팅 덧셈하여 반환합니다.
+    # [2차]: x @ W + b 공식을 실행해 동적 계산 그래프에 자동으로 연결합니다.
+    def forward(self, x: Tensor) -> Tensor:
+        out = x @ self.weight
+        if self.bias is not None:
+            out = out + self.bias
+        return out
+
+    # [1차]: weight와 (사용 시) bias를 리스트로 반환합니다.
+    # [2차]: 옵티마이저가 업데이트할 이 층의 나사(W, b) 목록을 건네줍니다.
+    def parameters(self) -> List[Tensor]:
+        params = [self.weight]
+        if self.bias is not None:
+            params.append(self.bias)
+        return params
+
+    # [1차]: 접두사(prefix)를 붙여 "prefix.weight", "prefix.bias" 형태로 반환합니다.
+    # [2차]: 몇 번째 층의 가중치인지 헷갈리지 않게 층 번호 이름표를 붙여줍니다.
+    def named_parameters(self, prefix: str = "") -> List[Tuple[str, Tensor]]:
+        head = f"{prefix}." if prefix else ""
+        items = [(f"{head}weight", self.weight)]
+        if self.bias is not None:
+            items.append((f"{head}bias", self.bias))
+        return items
+
+
+# [1차]: ReLU 활성화 함수를 모듈 형태로 감싼 레이어입니다.
+# [2차]: 0 이하의 잡음을 끄고 양수 특징만 살려주는 비선형 필터 블록입니다.
+class ReLU(Module):
+    """Rectified Linear Unit activation layer."""
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x.relu()
+
+
+# [1차]: Sigmoid 활성화 함수를 모듈 형태로 감싼 레이어입니다.
+# [2차]: 출력값을 0~1 사이 확률(예: XOR 이진 분류)로 압축해 주는 블록입니다.
+class Sigmoid(Module):
+    """Logistic Sigmoid activation layer."""
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x.sigmoid()
+
+
+# [1차]: Softmax 정규화 연산을 모듈 형태로 감싼 레이어입니다.
+# [2차]: 여러 클래스의 점수를 합이 1.0인 확률 분포로 바꿔주는 블록입니다.
+class Softmax(Module):
+    """Softmax normalization layer along a chosen axis."""
+
+    def __init__(self, axis: int = -1) -> None:
+        self.axis = axis
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x.softmax(axis=self.axis)
+
+
+# [1차]: 여러 레이어를 전달받은 순서대로 직렬 실행하는 컨테이너 모듈입니다.
+# [2차]: 레고 블록들을 일렬로 조립해 공장 컨베이어 벨트처럼 한 번에 통과시키는 통로입니다.
+class Sequential(Module):
+    """Sequential container chaining multiple layers in order."""
+
+    def __init__(self, *layers: Module) -> None:
+        self.layers: List[Module] = list(layers)
+
+    # [1차]: 입력 텐서를 첫 번째 레이어부터 마지막 레이어까지 순차 통과시킵니다.
+    # [2차]: 재료를 컨베이어 벨트 맨 앞에 올리면 끝까지 모든 공정을 거쳐 결과가 나옵니다.
+    def forward(self, x: Tensor) -> Tensor:
+        out = x
+        for layer in self.layers:
+            out = layer(out)
+        return out
+
+    # [1차]: 포함된 모든 하위 레이어의 파라미터를 하나의 리스트로 수집합니다.
+    # [2차]: 공장 안 모든 기계의 가중치 나사를 한 바구니에 모아 옵티마이저에 전달합니다.
+    def parameters(self) -> List[Tensor]:
+        params: List[Tensor] = []
+        for layer in self.layers:
+            params.extend(layer.parameters())
+        return params
+
+    # [1차]: 각 레이어 인덱스를 접두사로 붙여 전체 모델의 이름-파라미터 목록을 반환합니다.
+    # [2차]: 0번 층, 2번 층처럼 주소가 붙은 전체 파라미터 명단을 반환합니다.
+    def named_parameters(self, prefix: str = "") -> List[Tuple[str, Tensor]]:
+        items: List[Tuple[str, Tensor]] = []
+        for idx, layer in enumerate(self.layers):
+            layer_prefix = f"{prefix}.{idx}" if prefix else f"layer_{idx}"
+            items.extend(layer.named_parameters(prefix=layer_prefix))
+        return items
+
+
+# [1차]: 평균 제곱 오차(MSELoss) 손실 함수 모듈입니다.
+# [2차]: 예측값과 정답의 차이를 제곱해 평균 내는 채점표(오차가 클수록 벌점이 커짐)입니다.
+class MSELoss(Module):
+    """Mean Squared Error loss: ``mean((pred - target)^2)``."""
+
+    def forward(self, pred: Tensor, target: Union[Tensor, np.ndarray]) -> Tensor:
+        target_t = target if isinstance(target, Tensor) else Tensor(target, requires_grad=False)
+        diff = pred - target_t
+        return (diff ** 2).mean()
+
+
+# [1차]: 원시 로짓(logits)에서 수치적으로 안정적인 Softmax + Cross-Entropy 손실을 계산하는 모듈입니다.
+# [2차]: 다중 분류(MNIST 0~9)에서 정답 클래스 확률이 높을수록 0에 가까워지는 정밀 채점기입니다.
+class CrossEntropyLoss(Module):
+    """Numerically stable Softmax Cross-Entropy loss from raw logits."""
+
+    def forward(self, logits: Tensor, targets: np.ndarray) -> Tensor:
+        # [1차]: 로짓이 (배치 크기 N, 클래스 수 C) 형태의 2차원 텐서인지 검증합니다.
+        # [2차]: 문제 수 × 보기 수 형태의 2차원 점수표가 맞는지 먼저 확인합니다.
+        if logits.ndim != 2:
+            raise ValueError(f"CrossEntropyLoss expects 2D logits (N, C), got shape {logits.shape}.")
+
+        batch_size, num_classes = logits.shape
+        target_arr = np.asarray(targets)
+
+        # [1차]: 1차원 정수 라벨이면 원-핫(One-Hot) 행렬로 변환하고, 2차원 원-핫이면 그대로 사용합니다.
+        # [2차]: 정답이 "3번"처럼 번호로 들어오면 [0,0,0,1,0,...] 형태의 OMR 카드 표기로 바꿉니다.
+        if target_arr.ndim == 1:
+            if target_arr.shape[0] != batch_size:
+                raise ValueError("Batch size mismatch between logits and targets.")
+            one_hot = np.zeros((batch_size, num_classes), dtype=np.float64)
+            one_hot[np.arange(batch_size), target_arr.astype(np.int64)] = 1.0
+        elif target_arr.ndim == 2 and target_arr.shape == logits.shape:
+            one_hot = target_arr.astype(np.float64)
+        else:
+            raise ValueError(
+                f"Targets must be 1D class indices (N,) or 2D one-hot (N, C), got {target_arr.shape}."
+            )
+
+        # [1차]: Log-Sum-Exp 트릭으로 오버플로 없이 log_probs, probs, 평균 교차 엔트로피 손실을 계산합니다.
+        # [2차]: 각 행의 최댓값을 빼서 지수 폭주를 막은 뒤, 정답 확률에 음의 로그(-log p) 벌점을 매깁니다.
+        shifted = logits.data - np.max(logits.data, axis=1, keepdims=True)
+        log_sum_exp = np.log(np.sum(np.exp(shifted), axis=1, keepdims=True))
+        log_probs = shifted - log_sum_exp
+        probs = np.exp(log_probs)
+        loss_val = -np.sum(one_hot * log_probs) / batch_size
+
+        out = Tensor(
+            np.array(loss_val, dtype=np.float64),
+            _children=(logits,),
+            _op="cross_entropy",
+            requires_grad=logits.requires_grad,
+        )
+
+        # [1차]: Softmax + CrossEntropy의 결합 도함수 (probs - one_hot) / N 으로 역전파 기울기를 계산합니다.
+        # [2차]: 복잡한 수식이 마법처럼 약분되어 "예측 확률 - 정답 OMR"을 배치 수로 나눈 깔끔한 기울기가 됩니다.
+        def _backward() -> None:
+            if logits.requires_grad:
+                grad_logits = (probs - one_hot) / batch_size
+                logits.grad = logits.grad + grad_logits * out.grad
+
+        out._backward = _backward
+        return out
+
+
+################################################################################
+# FILE: src/optimizer.py
+################################################################################
+"""Optimization algorithms (SGD and Adam) built with NumPy."""
+
+# [1차]: 타입 어노테이션을 지연 평가하여 파이썬 버전 호환성과 가독성을 높입니다.
+# [2차]: 타입 이름표를 나중에 해석하도록 미뤄두는 안전 설정입니다.
+from __future__ import annotations
+
+# [1차]: 반복 가능한 파라미터 목록과 튜플 타입 힌트를 임포트합니다.
+# [2차]: 함수가 어떤 모양의 입력을 받는지 알려주는 안내 표지판을 가져옵니다.
+from typing import Iterable, List, Tuple
+
+# [1차]: 수치 연산용 NumPy를 임포트합니다.
+# [2차]: 고속 벡터/행렬 연산 계산기를 꺼냅니다.
+import numpy as np
+
+# [1차]: 업데이트 대상이 되는 Tensor 클래스를 임포트합니다.
+# [2차]: 학습시킬 가중치 상자(Tensor) 설계도를 가져옵니다.
+from src.tensor import Tensor
+
+
+# [1차]: 모든 옵티마이저가 공통으로 상속받는 추상 기반 클래스를 정의합니다.
+# [2차]: SGD든 Adam이든 똑같이 step()과 zero_grad() 버튼을 갖도록 맞추는 공통 리모컨 틀입니다.
+class Optimizer:
+    """Base class for parameter optimizers."""
+
+    # [1차]: 학습 대상 파라미터 목록(params)과 학습률(lr)을 받아 검증 후 저장합니다.
+    # [2차]: 어떤 나사(가중치)를 얼마나 세게(학습률) 조일지 등록하는 초기화 단계입니다.
+    def __init__(self, params: Iterable[Tensor], lr: float = 0.01) -> None:
+        # [1차]: 학습률이 0 이하이면 학습이 불가능하므로 ValueError를 발생시킵니다.
+        # [2차]: 보폭이 0이거나 뒤로 가는 음수면 산에서 내려갈 수 없으므로 즉시 경고합니다.
+        if lr <= 0:
+            raise ValueError(f"Learning rate must be positive, got {lr}.")
+        # [1차]: 이터레이터가 소진되지 않도록 파라미터들을 리스트로 고정 저장합니다.
+        # [2차]: 매 스텝마다 꺼내 쓸 수 있게 가중치 명단을 종이에 적어둡니다.
+        self.params: List[Tensor] = list(params)
+        # [1차]: 학습률을 부동소수점 float으로 변환해 저장합니다.
+        # [2차]: 한 걸음의 보폭 크기를 저장합니다.
+        self.lr: float = float(lr)
+
+    # [1차]: 실제 가중치 업데이트 로직은 하위 클래스가 반드시 구현하도록 강제합니다.
+    # [2차]: "한 걸음 이동하기" 버튼의 실제 동작은 각 알고리즘(SGD, Adam)이 채워 넣습니다.
+    def step(self) -> None:
+        raise NotImplementedError("Subclasses must implement step().")
+
+    # [1차]: 모든 등록 파라미터의 기울기(grad)를 0으로 초기화합니다.
+    # [2차]: 다음 문제 풀기 전에 이전 문제의 오답 노트(기울기)를 지우개로 깨끗이 지웁니다.
+    def zero_grad(self) -> None:
+        for param in self.params:
+            param.zero_grad()
+
+
+# [1차]: 확률적 경사하강법(SGD)과 관성(Momentum)을 지원하는 옵티마이저를 정의합니다.
+# [2차]: 언덕 아래(기울기 반대 방향)로 공을 굴려 내려가며 최저점을 찾는 기본 등산가입니다.
+class SGD(Optimizer):
+    """Stochastic Gradient Descent with optional classical momentum."""
+
+    # [1차]: 파라미터, 학습률, 모멘텀 계수(0 <= momentum < 1)를 초기화합니다.
+    # [2차]: 보폭과 함께 공이 굴러가는 관성(탄력)을 얼마나 유지할지 설정합니다.
+    def __init__(
+        self,
+        params: Iterable[Tensor],
+        lr: float = 0.01,
+        momentum: float = 0.0,
+    ) -> None:
+        # [1차]: 부모 클래스(Optimizer)의 생성자를 호출해 params와 lr을 검증·저장합니다.
+        # [2차]: 공통 리모컨 기본 설정을 먼저 마칩니다.
+        super().__init__(params, lr=lr)
+        # [1차]: 모멘텀 계수가 [0, 1) 범위를 벗어나면 발산 위험이 있으므로 예외를 발생시킵니다.
+        # [2차]: 탄력이 100% 이상이면 공이 영원히 멈추지 않고 날아가므로 범위를 제한합니다.
+        if not (0.0 <= momentum < 1.0):
+            raise ValueError(f"Momentum must be in [0, 1), got {momentum}.")
+        # [1차]: 모멘텀 계수를 저장합니다.
+        # [2차]: 이전 속도를 몇 퍼센트 이어받을지 기록합니다.
+        self.momentum: float = float(momentum)
+        # [1차]: 각 파라미터와 동일한 모양의 속도(velocity) 버퍼를 0으로 초기화합니다.
+        # [2차]: 출발 전 모든 공의 초기 속도를 0으로 맞춰둡니다.
+        self.velocities: List[np.ndarray] = [
+            np.zeros_like(p.data, dtype=np.float64) for p in self.params
+        ]
+
+    # [1차]: 계산된 기울기를 사용해 각 파라미터의 data를 한 스텝 업데이트합니다.
+    # [2차]: 기울기가 가리키는 오르막의 반대쪽(내리막)으로 한 걸음 이동합니다.
+    def step(self) -> None:
+        for idx, param in enumerate(self.params):
+            # [1차]: requires_grad가 False인 고정 파라미터는 건너뜁니다.
+            # [2차]: 잠겨 있는 나사는 돌리지 않고 지나갑니다.
+            if not param.requires_grad:
+                continue
+            # [1차]: 모멘텀이 0보다 크면 이전 속도에 현재 기울기를 누적해 이동합니다.
+            # [2차]: 기존에 굴러가던 관성에 새 경사 힘을 보태어 작은 웅덩이도 매끄럽게 넘습니다.
+            if self.momentum > 0.0:
+                self.velocities[idx] = self.momentum * self.velocities[idx] + param.grad
+                param.data = param.data - self.lr * self.velocities[idx]
+            else:
+                # [1차]: 순수 SGD 공식 w = w - lr * grad 로 업데이트합니다.
+                # [2차]: 현재 위치에서 경사 반대 방향으로 딱 보폭만큼 내려갑니다.
+                param.data = param.data - self.lr * param.grad
+
+
+# [1차]: 1차 모멘트(평균)와 2차 모멘트(분산)를 적응적으로 활용하는 Adam 옵티마이저를 정의합니다.
+# [2차]: 방향 관성과 지형별 보폭 자동 조절 기능을 모두 갖춘 최첨단 내비게이션 등산가입니다.
+class Adam(Optimizer):
+    """Adaptive Moment Estimation (Adam) optimizer with bias correction."""
+
+    # [1차]: 파라미터, 학습률, 감쇠율 튜플(beta1, beta2), 수치 안정 상수(eps)를 초기화합니다.
+    # [2차]: 보폭, 방향 기억력(beta1), 경사 크기 기억력(beta2), 0 나눗셈 방지 쿠션(eps)을 설정합니다.
+    def __init__(
+        self,
+        params: Iterable[Tensor],
+        lr: float = 0.001,
+        betas: Tuple[float, float] = (0.9, 0.999),
+        eps: float = 1e-8,
+    ) -> None:
+        # [1차]: 부모 클래스 생성자로 params와 lr을 검증·저장합니다.
+        # [2차]: 공통 리모컨 기본 설정을 먼저 마칩니다.
+        super().__init__(params, lr=lr)
+        # [1차]: betas 튜플을 beta1, beta2로 언패킹합니다.
+        # [2차]: 두 개의 기억력 계수를 각각 꺼냅니다.
+        beta1, beta2 = betas
+        # [1차]: beta1, beta2가 [0, 1) 범위에 있는지 검증합니다.
+        # [2차]: 지수 이동 평균 비율이 올바른 범위인지 확인합니다.
+        if not (0.0 <= beta1 < 1.0 and 0.0 <= beta2 < 1.0):
+            raise ValueError(f"Betas must be in [0, 1), got {betas}.")
+        # [1차]: 분모 안정 상수 eps가 양수인지 검증합니다.
+        # [2차]: 0으로 나누는 사고를 막아줄 쿠션 두께가 양수인지 확인합니다.
+        if eps <= 0.0:
+            raise ValueError(f"eps must be positive, got {eps}.")
+
+        # [1차]: 하이퍼파라미터와 스텝 카운터(t)를 저장합니다.
+        # [2차]: 설정값들과 "지금 몇 번째 걸음인지" 세는 만보기를 0으로 맞춥니다.
+        self.beta1: float = float(beta1)
+        self.beta2: float = float(beta2)
+        self.eps: float = float(eps)
+        self.t: int = 0
+        # [1차]: 각 파라미터의 1차 모멘트(m, 기울기 이동평균) 버퍼를 0으로 초기화합니다.
+        # [2차]: 각 가중치가 어느 방향으로 가고 있는지 기록할 평균 방향 장부입니다.
+        self.m: List[np.ndarray] = [
+            np.zeros_like(p.data, dtype=np.float64) for p in self.params
+        ]
+        # [1차]: 각 파라미터의 2차 모멘트(v, 기울기 제곱 이동평균) 버퍼를 0으로 초기화합니다.
+        # [2차]: 각 가중치의 경사가 얼마나 가파른지 기록할 변동성 장부입니다.
+        self.v: List[np.ndarray] = [
+            np.zeros_like(p.data, dtype=np.float64) for p in self.params
+        ]
+
+    # [1차]: 편향 보정(Bias Correction)이 포함된 Adam 업데이트를 1스텝 수행합니다.
+    # [2차]: 방향 관성과 지형별 맞춤 보폭을 계산해 가중치를 정밀하게 한 걸음 옮깁니다.
+    def step(self) -> None:
+        # [1차]: 타임스텝 카운터 t를 1 증가시킵니다.
+        # [2차]: 만보기 숫자를 1 올립니다.
+        self.t += 1
+        # [1차]: 초기 0 편향을 보정하기 위한 분모 (1 - beta1^t), (1 - beta2^t)를 계산합니다.
+        # [2차]: 출발 직후 장부가 0으로 비어 있어 값이 작게 잡히는 현상을 보정하는 확대경입니다.
+        b1_corr = 1.0 - (self.beta1 ** self.t)
+        b2_corr = 1.0 - (self.beta2 ** self.t)
+
+        # [1차]: 모든 파라미터를 순회하며 1·2차 모멘트를 갱신하고 가중치를 업데이트합니다.
+        # [2차]: 각 나사마다 방향 장부와 변동성 장부를 갱신한 뒤 맞춤 힘으로 조입니다.
+        for idx, param in enumerate(self.params):
+            if not param.requires_grad:
+                continue
+            # [1차]: 현재 파라미터의 해석적 기울기를 참조합니다.
+            # [2차]: 방금 역전파로 배달된 기울기 성적표를 꺼냅니다.
+            g = param.grad
+            # [1차]: 1차 모멘트 m을 지수 이동 평균으로 갱신합니다.
+            # [2차]: 과거 방향 90% + 새 방향 10%를 섞어 부드러운 이동 방향을 잡습니다.
+            self.m[idx] = self.beta1 * self.m[idx] + (1.0 - self.beta1) * g
+            # [1차]: 2차 모멘트 v를 기울기 제곱의 지수 이동 평균으로 갱신합니다.
+            # [2차]: 최근 경사가 얼마나 들쭉날쭉했는지(에너지 크기)를 누적 기록합니다.
+            self.v[idx] = self.beta2 * self.v[idx] + (1.0 - self.beta2) * (g * g)
+
+            # [1차]: 편향 보정된 1차/2차 모멘트 추정치 m_hat, v_hat을 계산합니다.
+            # [2차]: 출발 초반의 0 쏠림을 보정한 진짜 평균 방향과 변동성을 구합니다.
+            m_hat = self.m[idx] / b1_corr
+            v_hat = self.v[idx] / b2_corr
+            # [1차]: 경사가 큰 축은 보폭을 줄이고 작은 축은 키워 파라미터를 갱신합니다.
+            # [2차]: 가파른 절벽에선 조심조심, 완만한 평지에선 성큼성큼 걸어가게 보폭을 자동 조절합니다.
+            param.data = param.data - self.lr * m_hat / (np.sqrt(v_hat) + self.eps)
+
+
+################################################################################
+# FILE: src/grad_check.py
+################################################################################
+"""Gradient Checking via central finite differences."""
+
+# [1차]: 타입 어노테이션 지연 평가를 활성화합니다.
+# [2차]: 타입 이름표를 나중에 해석하도록 미뤄두는 안전 설정입니다.
+from __future__ import annotations
+
+# [1차]: 콜백 함수(Callable), 딕셔너리, 이터러블 타입 힌트를 임포트합니다.
+# [2차]: 함수 입력과 반환값의 모양을 명확히 표시하기 위한 안내 표지판입니다.
+from typing import Any, Callable, Dict, Iterable, Tuple
+
+# [1차]: 수치 연산 및 L2 노름 계산을 위해 NumPy를 임포트합니다.
+# [2차]: 고속 배열 계산과 벡터 길이 측정을 위한 공학용 계산기를 꺼냅니다.
+import numpy as np
+
+# [1차]: 검증 대상 텐서 클래스를 임포트합니다.
+# [2차]: 기울기를 검사받을 Tensor 상자 설계도를 가져옵니다.
+from src.tensor import Tensor
+
+
+# [1차]: 중앙 차분 공식 (f(x+eps) - f(x-eps)) / (2*eps) 으로 수치 기울기를 계산하는 함수를 정의합니다.
+# [2차]: 미분 공식을 전혀 쓰지 않고, 값을 살짝 올렸다 내렸다 해보며 진짜 기울기를 직접 재는 자(측정기)입니다.
+def numerical_gradient(
+    loss_fn: Callable[[], Tensor],
+    tensor: Tensor,
+    eps: float = 1e-5,
+) -> np.ndarray:
+    """Compute central-difference numerical gradient: ``(f(x+e) - f(x-e)) / (2e)``."""
+    # [1차]: 미소 변동폭 eps가 0 이하이면 나눗셈이 성립하지 않으므로 예외를 발생시킵니다.
+    # [2차]: 측정 간격이 0이면 기울기를 잴 수 없으므로 즉시 에러를 알립니다.
+    if eps <= 0:
+        raise ValueError(f"eps must be positive, got {eps}.")
+
+    # [1차]: 텐서와 동일한 shape의 수치 기울기 결과 배열을 0으로 초기화합니다.
+    # [2차]: 측정 결과를 칸마다 받아 적을 빈 성적표를 준비합니다.
+    num_grad = np.zeros_like(tensor.data, dtype=np.float64)
+    # [1차]: 다차원 배열의 모든 원소 좌표(multi_index)를 순회하는 NumPy 이터레이터를 생성합니다.
+    # [2차]: 행렬이 1차원이든 4차원이든 빠짐없이 한 칸씩 방문하는 자동 순회 로봇입니다.
+    it = np.nditer(tensor.data, flags=["multi_index"], op_flags=["readwrite"])
+
+    # [1차]: 모든 원소를 다 검사할 때까지 루프를 반복합니다.
+    # [2차]: 마지막 칸까지 하나도 빠뜨리지 않고 기울기를 측정합니다.
+    while not it.finished:
+        # [1차]: 현재 원소의 다차원 인덱스 튜플과 원래 값(orig)을 백업합니다.
+        # [2차]: 지금 건드릴 칸의 좌표를 기록하고 원래 숫자를 메모장에 적어둡니다.
+        idx = it.multi_index
+        orig = float(tensor.data[idx])
+
+        # [1차]: 해당 원소를 +eps 만큼 증가시킨 뒤 순전파 손실 f(x + eps)를 계산합니다.
+        # [2차]: 값을 아주 살짝(+0.00001) 올려보고 결과가 얼마나 바뀌는지 봅니다.
+        tensor.data[idx] = orig + eps
+        loss_plus = loss_fn().item()
+
+        # [1차]: 해당 원소를 -eps 만큼 감소시킨 뒤 순전파 손실 f(x - eps)를 계산합니다.
+        # [2차]: 반대로 아주 살짝(-0.00001) 내려보고 결과가 얼마나 바뀌는지 봅니다.
+        tensor.data[idx] = orig - eps
+        loss_minus = loss_fn().item()
+
+        # [1차]: 테스트가 끝난 원소를 원래 값으로 원상 복구합니다.
+        # [2차]: 측정이 끝나면 원래 숫자를 제자리에 고이 돌려놓습니다.
+        tensor.data[idx] = orig
+        # [1차]: 중앙 차분 기울기 (f(x+eps) - f(x-eps)) / (2*eps)를 결과 배열에 기록합니다.
+        # [2차]: 양쪽 변화량의 차이를 전체 간격(2*eps)으로 나누어 정밀한 기울기를 기록합니다.
+        num_grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+        # [1차]: 이터레이터를 다음 원소 좌표로 이동시킵니다.
+        # [2차]: 로봇을 다음 칸으로 한 칸 전진시킵니다.
+        it.iternext()
+
+    # [1차]: 완성된 수치 기울기 배열을 반환합니다.
+    # [2차]: 모든 칸의 실측 기울기가 담긴 성적표를 돌려줍니다.
+    return num_grad
+
+
+# [1차]: 해석적 기울기와 수치 기울기 간의 L2 상대 오차(Relative Difference)를 계산합니다.
+# [2차]: 두 계산 결과가 얼마나 비슷한지 0에 가까운 비율로 채점하는 공식입니다.
+def relative_error(
+    analytic: np.ndarray,
+    numerical: np.ndarray,
+    eps: float = 1e-12,
+) -> float:
+    """Compute L2 relative difference between analytic and numerical gradients."""
+    # [1차]: 두 입력을 float64 배열로 통일합니다.
+    # [2차]: 정밀 비교를 위해 두 배열을 같은 64비트 저울에 올립니다.
+    a = np.asarray(analytic, dtype=np.float64)
+    n = np.asarray(numerical, dtype=np.float64)
+    # [1차]: 두 벡터 차이의 L2 노름(유클리드 거리)을 분자로 계산합니다.
+    # [2차]: 두 답안지가 전체적으로 얼마나 떨어져 있는지 직선 거리를 잽니다.
+    diff_norm = float(np.linalg.norm(a - n))
+    # [1차]: 두 벡터 크기의 합에 안정 상수 eps를 더해 0 나눗셈을 방어한 분모를 만듭니다.
+    # [2차]: 값의 크기 자체가 클 때와 작을 때를 공평하게 비교하기 위한 기준 척도(분모)입니다.
+    denom = float(np.linalg.norm(a) + np.linalg.norm(n) + eps)
+    # [1차]: 상대 오차 비율을 반환합니다.
+    # [2차]: 최종 오차 비율(1e-7 이하이면 합격)을 돌려줍니다.
+    return diff_norm / denom
+
+
+# [1차]: 주어진 손실 함수와 이름-파라미터 쌍들에 대해 자동 미분과 수치 미분을 일괄 비교합니다.
+# [2차]: 역전파 엔진이 수학적으로 완벽한지 전 파라미터를 대상으로 건강검진을 수행하는 함수입니다.
+def check_gradients(
+    loss_fn: Callable[[], Tensor],
+    named_params: Iterable[Tuple[str, Tensor]],
+    eps: float = 1e-5,
+    tol: float = 1e-7,
+) -> Dict[str, Any]:
+    """Compare analytic and numerical gradients across all ``named_params``."""
+    # [1차]: 파라미터 목록을 리스트로 고정하고, 기존에 남아 있던 기울기를 모두 0으로 초기화합니다.
+    # [2차]: 검사 전에 이전 기록이 섞이지 않도록 모든 파라미터의 기울기 칸을 깨끗이 비웁니다.
+    param_list = list(named_params)
+    for _, param in param_list:
+        param.zero_grad()
+
+    # [1차]: 순전파로 손실을 계산하고 backward()를 호출해 해석적 기울기를 산출합니다.
+    # [2차]: 우리가 만든 AutoGrad 엔진으로 빠르게 한 번에 기울기(경로 A)를 구합니다.
+    loss = loss_fn()
+    loss.backward()
+
+    # [1차]: 이후 수치 미분 계산 과정에서 덮어쓰이지 않도록 해석적 기울기를 복사해 보관합니다.
+    # [2차]: AutoGrad가 적은 답안지를 복사해 안전하게 보관해 둡니다.
+    analytic_grads = {name: param.grad.copy() for name, param in param_list}
+
+    # [1차]: 파라미터별 상세 결과, 최대 오차, 전체 통과 여부를 집계할 변수를 초기화합니다.
+    # [2차]: 최종 건강검진 결과표를 작성할 빈 양식을 준비합니다.
+    results: Dict[str, Dict[str, Any]] = {}
+    max_error = 0.0
+    all_passed = True
+
+    # [1차]: 각 파라미터에 대해 중앙 차분 수치 기울기를 구하고 상대 오차를 tol과 비교합니다.
+    # [2차]: 파라미터 하나씩 정밀 측정기(경로 B)로 다시 재어 오차가 1e-7 이하인지 채점합니다.
+    for name, param in param_list:
+        num_grad = numerical_gradient(loss_fn, param, eps=eps)
+        rel_err = relative_error(analytic_grads[name], num_grad)
+        passed = rel_err <= tol
+        max_error = max(max_error, rel_err)
+        all_passed = all_passed and passed
+        results[name] = {
+            "shape": list(param.shape),
+            "relative_error": rel_err,
+            "passed": passed,
+        }
+
+    # [1차]: 전체 통과 여부, 최대 오차, 기준치, 파라미터별 상세 딕셔너리를 반환합니다.
+    # [2차]: 종합 건강검진 성적표를 딕셔너리 형태로 깔끔하게 돌려줍니다.
+    return {
+        "passed": all_passed,
+        "max_error": max_error,
+        "tolerance": tol,
+        "eps": eps,
+        "details": results,
+    }
+
+
+################################################################################
+# FILE: src/data.py
+################################################################################
+"""Custom NumPy DataLoader, XOR generator, and raw MNIST UBYTE binary parser."""
+
+# [1차]: 타입 어노테이션 지연 평가를 활성화합니다.
+# [2차]: 타입 이름표를 나중에 해석하도록 미뤄두는 안전 설정입니다.
+from __future__ import annotations
+
+# [1차]: 압축 해제(gzip), 파일 경로(os), 바이너리 언패킹(struct), HTTP 다운로드(urllib.request) 표준 라이브러리를 임포트합니다.
+# [2차]: 외부 딥러닝 로더 없이 파이썬 기본 도구만으로 압축 파일을 받고 바이너리를 해독하기 위한 공구함입니다.
+import gzip
+import os
+import struct
+import urllib.request
+from typing import Iterator, Optional, Tuple
+
+# [1차]: NumPy 배열 변환과 인덱싱을 위해 임포트합니다.
+# [2차]: 데이터를 행렬 형태로 다루기 위한 고속 계산기를 꺼냅니다.
+import numpy as np
+
+# [1차]: MNIST 원본 UBYTE .gz 파일이 호스팅된 공식 Google Cloud Storage 미러 주소입니다.
+# [2차]: MNIST 손글씨 원본 파일 4개가 보관된 안정적인 무료 창고 주소입니다.
+MNIST_BASE_URL = "https://storage.googleapis.com/cvdf-datasets/mnist"
+# [1차]: 학습/테스트 이미지와 라벨의 표준 파일명 매핑 딕셔너리입니다.
+# [2차]: 창고에서 꺼내 올 4개의 파일 이름 목록표입니다.
+MNIST_FILES = {
+    "train_images": "train-images-idx3-ubyte.gz",
+    "train_labels": "train-labels-idx1-ubyte.gz",
+    "test_images": "t10k-images-idx3-ubyte.gz",
+    "test_labels": "t10k-labels-idx1-ubyte.gz",
+}
+
+
+# [1차]: torch.utils.data 없이 순수 NumPy로 미니배치와 셔플을 제공하는 커스텀 DataLoader 클래스입니다.
+# [2차]: 문제집(X, y)을 매 에폭마다 섞어서 한 묶음(배치)씩 모델에게 건네주는 카드 딜러입니다.
+class DataLoader:
+    """Pure NumPy mini-batch DataLoader with optional shuffling."""
+
+    # [1차]: 입력 X, 정답 y, 배치 크기, 셔플 여부, 난수 시드를 검증하고 초기화합니다.
+    # [2차]: 카드 뭉치(X, y)가 비어 있지 않고 짝이 맞는지 검사한 뒤 딜러를 준비합니다.
+    def __init__(
+        self,
+        X: np.ndarray,
+        y: np.ndarray,
+        batch_size: int = 32,
+        shuffle: bool = True,
+        seed: Optional[int] = None,
+    ) -> None:
+        # [1차]: 입력 데이터를 NumPy 배열 뷰로 통일합니다.
+        # [2차]: 리스트가 들어와도 안전하게 행렬로 바꿉니다.
+        X_arr = np.asarray(X)
+        y_arr = np.asarray(y)
+
+        # [1차]: 빈 데이터셋이면 학습이 불가능하므로 ValueError를 발생시킵니다.
+        # [2차]: 문제가 0개면 시험을 칠 수 없으므로 즉시 오류를 알립니다.
+        if X_arr.shape[0] == 0:
+            raise ValueError("Dataset cannot be empty.")
+        # [1차]: 입력 샘플 수와 라벨 샘플 수가 다르면 ValueError를 발생시킵니다.
+        # [2차]: 문제 수와 정답지 수가 맞지 않으면 채점이 불가능하므로 막습니다.
+        if X_arr.shape[0] != y_arr.shape[0]:
+            raise ValueError(
+                f"Sample count mismatch: len(X)={X_arr.shape[0]} vs len(y)={y_arr.shape[0]}."
+            )
+        # [1차]: 배치 크기가 0 이하이면 슬라이싱이 성립하지 않으므로 ValueError를 발생시킵니다.
+        # [2차]: 한 번에 0장 이하로 나눠줄 수는 없으므로 양수만 허용합니다.
+        if batch_size <= 0:
+            raise ValueError(f"batch_size must be a positive integer, got {batch_size}.")
+
+        # [1차]: 데이터와 설정값을 인스턴스 속성에 저장하고 전용 난수 생성기(_rng)를 만듭니다.
+        # [2차]: 문제집, 묶음 크기, 섞기 설정과 재현 가능한 주사위(_rng)를 챙겨둡니다.
+        self.X = X_arr
+        self.y = y_arr
+        self.batch_size = int(batch_size)
+        self.shuffle = bool(shuffle)
+        self._rng = np.random.default_rng(seed)
+
+    # [1차]: 전체 데이터를 batch_size로 나눈 올림 개수를 반환해 len(loader)를 지원합니다.
+    # [2차]: 이 문제집을 끝까지 돌려면 총 몇 묶음(스텝)을 풀어야 하는지 알려줍니다.
+    def __len__(self) -> int:
+        return (self.X.shape[0] + self.batch_size - 1) // self.batch_size
+
+    # [1차]: for x_b, y_b in loader 구문에서 미니배치를 하나씩 yield하는 제너레이터입니다.
+    # [2차]: 카드를 섞은 뒤 앞에서부터 batch_size 장씩 차례대로 테이블에 내려놓습니다.
+    def __iter__(self) -> Iterator[Tuple[np.ndarray, np.ndarray]]:
+        # [1차]: 0부터 N-1까지의 인덱스 배열을 생성합니다.
+        # [2차]: 문제 번호표 0, 1, 2, ..., N-1을 나란히 세웁니다.
+        indices = np.arange(self.X.shape[0])
+        # [1차]: shuffle 옵션이 켜져 있으면 인덱스 배열을 제자리에서 무작위로 섞습니다.
+        # [2차]: 모델이 문제 순서를 외우지 못하도록 번호표를 골고루 섞어줍니다.
+        if self.shuffle:
+            self._rng.shuffle(indices)
+        # [1차]: batch_size 간격으로 인덱스를 잘라 해당 미니배치 (X, y)를 반환합니다.
+        # [2차]: 섞인 번호표에서 한 묶음씩 뽑아 문제와 정답을 세트로 건네줍니다.
+        for start in range(0, self.X.shape[0], self.batch_size):
+            batch_idx = indices[start : start + self.batch_size]
+            yield self.X[batch_idx], self.y[batch_idx]
+
+
+# [1차]: 2차원 비선형 분류 문제인 XOR 진리표 데이터셋을 생성하는 함수입니다.
+# [2차]: 두 입력이 다르면 1, 같으면 0이 되는 고전적인 4개짜리 퀴즈 데이터를 만듭니다.
+def make_xor_dataset(repeat: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+    """Generate the classic 2D XOR classification dataset."""
+    # [1차]: 반복 횟수가 1 미만이면 예외를 발생시킵니다.
+    # [2차]: 최소 1세트 이상은 만들어야 하므로 0 이하를 막습니다.
+    if repeat <= 0:
+        raise ValueError("repeat must be a positive integer.")
+    # [1차]: XOR 입력 4개 조합(4x2)과 정답 라벨(4x1)을 float64 배열로 생성합니다.
+    # [2차]: (0,0)->0, (0,1)->1, (1,0)->1, (1,1)->0 네 가지 경우의 표를 만듭니다.
+    X_base = np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]], dtype=np.float64)
+    y_base = np.array([[0.0], [1.0], [1.0], [0.0]], dtype=np.float64)
+    # [1차]: repeat이 1이면 기본 4샘플을 그대로 반환하고, 크면 np.tile로 복제해 반환합니다.
+    # [2차]: 필요하면 같은 퀴즈 세트를 여러 번 복사해서 양을 늘려줍니다.
+    if repeat == 1:
+        return X_base, y_base
+    return np.tile(X_base, (repeat, 1)), np.tile(y_base, (repeat, 1))
+
+
+# [1차]: 지정 디렉터리에 없는 MNIST .gz 파일을 urllib.request로 자동 다운로드합니다.
+# [2차]: 책상(data_dir)에 없는 파일만 골라서 온라인 창고에서 자동으로 받아옵니다.
+def download_mnist(
+    data_dir: str = "data/mnist",
+    base_url: str = MNIST_BASE_URL,
+) -> None:
+    """Download missing MNIST UBYTE ``.gz`` files using stdlib ``urllib``."""
+    # [1차]: 대상 디렉터리가 없으면 상위 폴더까지 함께 생성합니다.
+    # [2차]: 파일을 보관할 서랍이 없으면 새로 만듭니다.
+    os.makedirs(data_dir, exist_ok=True)
+    # [1차]: 4개의 MNIST 파일 중 로컬에 없는 파일만 URL에서 내려받습니다.
+    # [2차]: 이미 받은 파일은 건너뛰고 빠진 파일만 다운로드해 시간을 아낍니다.
+    for filename in MNIST_FILES.values():
+        dest = os.path.join(data_dir, filename)
+        if not os.path.exists(dest):
+            url = f"{base_url.rstrip('/')}/{filename}"
+            urllib.request.urlretrieve(url, dest)
+
+
+# [1차]: IDX3 UBYTE 압축 이미지 파일을 읽어 (N, H, W) uint8 배열로 직접 파싱합니다.
+# [2차]: 압축된 2진수(0과 1) 덩어리의 헤더 표지를 읽고 28x28 흑백 사진 여러 장으로 복원합니다.
+def parse_idx_images(gz_path: str) -> np.ndarray:
+    """Parse an IDX3 UBYTE gzip file into a uint8 array of shape ``(N, H, W)``."""
+    # [1차]: gzip 스트림을 바이너리 읽기 모드("rb")로 열어 앞쪽 16바이트 헤더와 본문을 읽습니다.
+    # [2차]: 압축 봉투를 뜯어 맨 앞 16바이트 설명서(헤더)와 나머지 픽셀 데이터를 꺼냅니다.
+    with gzip.open(gz_path, "rb") as f:
+        header = f.read(16)
+        # [1차]: 헤더가 16바이트 미만이면 손상된 파일로 간주합니다.
+        # [2차]: 설명서가 찢어져 덜 들어있으면 오류를 알립니다.
+        if len(header) < 16:
+            raise ValueError(f"Corrupted IDX image header in {gz_path}.")
+        # [1차]: 빅엔디안(">") 부호 없는 4바이트 정수 4개("IIII")로 매직넘버·개수·행·열을 언패킹합니다.
+        # [2차]: 16바이트 설명서를 4바이트씩 4등분해 "파일 종류, 사진 수, 세로, 가로" 숫자로 해독합니다.
+        magic, num_images, rows, cols = struct.unpack(">IIII", header)
+        # [1차]: IDX3 이미지 매직 넘버(2051)가 아니면 잘못된 파일로 예외를 발생시킵니다.
+        # [2차]: 정품 이미지 파일 인증 도장(2051)이 아니면 읽기를 중단합니다.
+        if magic != 2051:
+            raise ValueError(f"Invalid IDX image magic number {magic} (expected 2051).")
+        # [1차]: 헤더 뒤의 모든 픽셀 바이트를 한 번에 읽어옵니다.
+        # [2차]: 설명서 뒤에 붙어 있는 모든 사진의 픽셀 데이터를 통째로 꺼냅니다.
+        payload = f.read()
+
+    # [1차]: 실제 바이트 길이가 (사진 수 × 세로 × 가로)와 일치하는지 검증합니다.
+    # [2차]: 사진 장수와 픽셀 수가 설명서와 딱 맞는지 검수합니다.
+    expected_bytes = num_images * rows * cols
+    if len(payload) != expected_bytes:
+        raise ValueError(
+            f"Image payload size mismatch: got {len(payload)}, expected {expected_bytes}."
+        )
+    # [1차]: 바이트 버퍼를 복사 없이 uint8 배열로 해석한 뒤 (N, rows, cols) 모양으로 재구성합니다.
+    # [2차]: 길게 늘어진 바이트 줄을 28x28 사진 N장의 앨범 형태로 접어 반환합니다.
+    return np.frombuffer(payload, dtype=np.uint8).reshape(num_images, rows, cols)
+
+
+# [1차]: IDX1 UBYTE 압축 라벨 파일을 읽어 (N,) uint8 배열로 직접 파싱합니다.
+# [2차]: 압축된 정답지 바이너리의 8바이트 표지를 읽고 0~9 숫자 정답 배열로 복원합니다.
+def parse_idx_labels(gz_path: str) -> np.ndarray:
+    """Parse an IDX1 UBYTE gzip file into a uint8 array of shape ``(N,)``."""
+    # [1차]: gzip 파일을 열어 앞쪽 8바이트 헤더와 본문을 읽습니다.
+    # [2차]: 정답지 압축 봉투에서 8바이트 설명서와 정답 숫자를 꺼냅니다.
+    with gzip.open(gz_path, "rb") as f:
+        header = f.read(8)
+        if len(header) < 8:
+            raise ValueError(f"Corrupted IDX label header in {gz_path}.")
+        # [1차]: 빅엔디안 4바이트 정수 2개(">II")로 매직넘버와 라벨 개수를 언패킹합니다.
+        # [2차]: 8바이트 설명서에서 "정답지 종류(2049)"와 "정답 개수"를 읽어냅니다.
+        magic, num_labels = struct.unpack(">II", header)
+        if magic != 2049:
+            raise ValueError(f"Invalid IDX label magic number {magic} (expected 2049).")
+        payload = f.read()
+
+    # [1차]: 바이트 길이가 라벨 개수와 일치하는지 검증합니다.
+    # [2차]: 정답 개수가 설명서와 딱 맞는지 검수합니다.
+    if len(payload) != num_labels:
+        raise ValueError(
+            f"Label payload size mismatch: got {len(payload)}, expected {num_labels}."
+        )
+    # [1차]: 바이트 버퍼를 1차원 uint8 배열로 변환해 반환합니다.
+    # [2차]: 각 사진에 해당하는 0~9 숫자 정답 목록을 돌려줍니다.
+    return np.frombuffer(payload, dtype=np.uint8)
+
+
+# [1차]: MNIST 학습/테스트 4개 파일을 로드해 정규화·평탄화된 NumPy 배열 튜플로 반환합니다.
+# [2차]: 다운로드 → 압축 해제 → 픽셀 0~1 스케일링 → 784칸 일렬 펼치기까지 한 번에 끝내는 통합 로더입니다.
+def load_mnist(
+    data_dir: str = "data/mnist",
+    normalize: bool = True,
+    flatten: bool = True,
+    auto_download: bool = True,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Load MNIST train/test splits directly from raw UBYTE ``.gz`` files."""
+    # [1차]: auto_download가 True이면 빠진 파일을 먼저 자동 다운로드합니다.
+    # [2차]: 책상에 파일이 없으면 자동으로 온라인 창고에서 챙겨옵니다.
+    if auto_download:
+        download_mnist(data_dir=data_dir)
+
+    # [1차]: 4개 파일의 전체 경로를 조합하고 존재 여부를 확인합니다.
+    # [2차]: 4개 파일이 모두 제자리에 있는지 최종 출석 체크를 합니다.
+    paths = {key: os.path.join(data_dir, fname) for key, fname in MNIST_FILES.items()}
+    for path in paths.values():
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"MNIST file not found: {path}")
+
+    # [1차]: UBYTE 파서로 이미지를 float64로, 라벨을 int64로 로드합니다.
+    # [2차]: 픽셀은 소수점 계산용 float64로, 정답 번호는 정수 int64로 변환해 불러옵니다.
+    X_train = parse_idx_images(paths["train_images"]).astype(np.float64)
+    y_train = parse_idx_labels(paths["train_labels"]).astype(np.int64)
+    X_test = parse_idx_images(paths["test_images"]).astype(np.float64)
+    y_test = parse_idx_labels(paths["test_labels"]).astype(np.int64)
+
+    # [1차]: normalize가 True이면 0~255 픽셀 값을 255.0으로 나누어 [0.0, 1.0] 범위로 정규화합니다.
+    # [2차]: 숫자가 너무 커서 학습이 흔들리지 않게 밝기 값을 0~1 사이로 맞춰줍니다.
+    if normalize:
+        X_train = X_train / 255.0
+        X_test = X_test / 255.0
+    # [1차]: flatten이 True이면 (N, 28, 28) 2D 이미지를 (N, 784) 1D 벡터로 펼칩니다.
+    # [2차]: Linear 레이어가 입력으로 받을 수 있도록 28×28 격자를 784칸 한 줄로 쭉 폅니다.
+    if flatten:
+        X_train = X_train.reshape(X_train.shape[0], -1)
+        X_test = X_test.reshape(X_test.shape[0], -1)
+
+    # [1차]: (학습 이미지, 학습 라벨, 테스트 이미지, 테스트 라벨) 4-튜플을 반환합니다.
+    # [2차]: 바로 모델 학습에 투입할 수 있는 완성된 4종 데이터 세트를 돌려줍니다.
+    return X_train, y_train, X_test, y_test
+
+
+################################################################################
+# FILE: gradient_check.py
+################################################################################
+"""Gradient Checking verification script across all ops, layers, and MLPs."""
+
+from __future__ import annotations
+
+import sys
+from typing import Any, Dict, List
+
+import numpy as np
+
+from src.grad_check import check_gradients
+from src.layer import CrossEntropyLoss, Linear, MSELoss, ReLU, Sequential, Sigmoid, Softmax
+from src.tensor import Tensor
+
+
+def _configure_utf8() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+
+def run_all_gradient_checks(eps: float = 1e-5, tol: float = 1e-7) -> List[Dict[str, Any]]:
+    """Run gradient checking across arithmetic, broadcasting, layers, losses, and MLPs."""
+    rng = np.random.default_rng(42)
+    reports: List[Dict[str, Any]] = []
+
+    # 1. Arithmetic & Broadcasting
+    a = Tensor(rng.normal(0.5, 0.4, (3, 4)))
+    b = Tensor(rng.normal(1.2, 0.3, (1, 4)))
+    c = Tensor(rng.normal(2.0, 0.2, (3, 1)))
+
+    def loss_arith() -> Tensor:
+        return (((a + b) * c - a / (b + 3.0)) ** 2).mean()
+
+    res_arith = check_gradients(loss_arith, [("a", a), ("b", b), ("c", c)], eps=eps, tol=tol)
+    reports.append({"name": "Arithmetic & Broadcasting (+,-,*,/,**)", **res_arith})
+
+    # 2. Linear Layer
+    x_lin = Tensor(rng.normal(0.0, 1.0, (4, 5)))
+    lin = Linear(5, 3, init="he", seed=10)
+    y_lin = rng.normal(0.0, 1.0, (4, 3))
+    mse = MSELoss()
+
+    def loss_linear() -> Tensor:
+        return mse(lin(x_lin), y_lin)
+
+    res_lin = check_gradients(
+        loss_linear,
+        [("input", x_lin)] + lin.named_parameters("linear"),
+        eps=eps,
+        tol=tol,
+    )
+    reports.append({"name": "Linear + MSELoss", **res_lin})
+
+    # 3. ReLU Layer (keep inputs away from 0 kink for smooth central diff)
+    raw_relu = rng.choice([-1.0, 1.0], size=(4, 5)) * rng.uniform(0.3, 1.5, size=(4, 5))
+    x_relu = Tensor(raw_relu)
+    relu = ReLU()
+    w_relu = Tensor(rng.normal(0.0, 1.0, (4, 5)), requires_grad=False)
+
+    def loss_relu() -> Tensor:
+        return (relu(x_relu) * w_relu).sum()
+
+    res_relu = check_gradients(loss_relu, [("input", x_relu)], eps=eps, tol=tol)
+    reports.append({"name": "ReLU Layer", **res_relu})
+
+    # 4. Sigmoid Layer
+    x_sig = Tensor(rng.normal(0.0, 1.0, (4, 5)))
+    sig = Sigmoid()
+    w_sig = Tensor(rng.normal(0.0, 1.0, (4, 5)), requires_grad=False)
+
+    def loss_sig() -> Tensor:
+        return (sig(x_sig) * w_sig).sum()
+
+    res_sig = check_gradients(loss_sig, [("input", x_sig)], eps=eps, tol=tol)
+    reports.append({"name": "Sigmoid Layer", **res_sig})
+
+    # 5. Softmax Layer
+    x_sm = Tensor(rng.normal(0.0, 1.0, (4, 5)))
+    sm = Softmax(axis=-1)
+    w_sm = Tensor(rng.normal(0.0, 1.0, (4, 5)), requires_grad=False)
+
+    def loss_sm() -> Tensor:
+        return (sm(x_sm) * w_sm).sum()
+
+    res_sm = check_gradients(loss_sm, [("input", x_sm)], eps=eps, tol=tol)
+    reports.append({"name": "Softmax Layer", **res_sm})
+
+    # 6. CrossEntropyLoss + 2-Layer MLP (Linear -> Sigmoid -> Linear -> CE)
+    x_mlp = Tensor(rng.normal(0.0, 0.8, (5, 4)))
+    y_mlp = np.array([0, 2, 1, 2, 0], dtype=np.int64)
+    mlp = Sequential(
+        Linear(4, 6, init="xavier", seed=7),
+        Sigmoid(),
+        Linear(6, 3, init="xavier", seed=8),
+    )
+    ce = CrossEntropyLoss()
+
+    def loss_mlp() -> Tensor:
+        return ce(mlp(x_mlp), y_mlp)
+
+    res_mlp = check_gradients(
+        loss_mlp,
+        [("input", x_mlp)] + mlp.named_parameters("mlp"),
+        eps=eps,
+        tol=tol,
+    )
+    reports.append({"name": "2-Layer MLP (Linear+Sigmoid+Linear+CE)", **res_mlp})
+
+    # 7. 2-Layer ReLU MLP (inputs carefully away from ReLU kink)
+    x_rmlp = Tensor(rng.uniform(0.4, 1.2, (4, 3)))
+    rmlp = Sequential(
+        Linear(3, 4, init="he", seed=99),
+        ReLU(),
+        Linear(4, 2, init="he", seed=100),
+    )
+    y_rmlp = np.array([1, 0, 1, 0], dtype=np.int64)
+
+    def loss_rmlp() -> Tensor:
+        return ce(rmlp(x_rmlp), y_rmlp)
+
+    res_rmlp = check_gradients(
+        loss_rmlp,
+        [("input", x_rmlp)] + rmlp.named_parameters("relu_mlp"),
+        eps=eps,
+        tol=tol,
+    )
+    reports.append({"name": "2-Layer ReLU MLP (Linear+ReLU+Linear+CE)", **res_rmlp})
+
+    return reports
+
+
+def main() -> int:
+    _configure_utf8()
+    print("=" * 72)
+    print("  Gradient Checking Verification Report (eps=1e-5, tolerance=1e-7)")
+    print("=" * 72)
+
+    reports = run_all_gradient_checks()
+    overall_passed = True
+
+    for item in reports:
+        status = "PASS" if item["passed"] else "FAIL"
+        overall_passed = overall_passed and item["passed"]
+        print(f"\n[{status}] {item['name']} (max_err={item['max_error']:.3e})")
+        for param_name, info in item["details"].items():
+            p_status = "OK" if info["passed"] else "NG"
+            print(
+                f"   - {param_name:<24s} shape={str(info['shape']):<10s} "
+                f"rel_err={info['relative_error']:.3e} [{p_status}]"
+            )
+
+    print("\n" + "=" * 72)
+    print(f"  OVERALL RESULT: {'ALL PASSED (< 1e-7)' if overall_passed else 'FAILED'}")
+    print("=" * 72)
+    return 0 if overall_passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+################################################################################
+# FILE: train_xor.py
+################################################################################
+"""XOR classification training script using the NumPy AutoGrad framework."""
+
+from __future__ import annotations
+
+import sys
+from typing import Any, Dict, List
+
+import numpy as np
+
+from src.data import make_xor_dataset
+from src.layer import Linear, MSELoss, ReLU, Sequential, Sigmoid
+from src.optimizer import Adam
+from src.tensor import Tensor
+
+
+def _configure_utf8() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+
+def train_xor(
+    init_mode: str = "he",
+    epochs: int = 100,
+    lr: float = 0.05,
+    hidden_dim: int = 16,
+    seed: int = 42,
+) -> Dict[str, Any]:
+    """Train a 2-layer MLP on XOR and return loss/accuracy history."""
+    X_np, y_np = make_xor_dataset()
+    model = Sequential(
+        Linear(2, hidden_dim, init=init_mode, seed=seed),
+        ReLU(),
+        Linear(hidden_dim, 1, init=init_mode, seed=seed + 1),
+        Sigmoid(),
+    )
+    criterion = MSELoss()
+    optimizer = Adam(model.parameters(), lr=lr)
+
+    loss_history: List[float] = []
+    acc_history: List[float] = []
+
+    for _ in range(epochs):
+        x_t = Tensor(X_np, requires_grad=False)
+        preds = model(x_t)
+        loss = criterion(preds, y_np)
+
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        pred_labels = (preds.data >= 0.5).astype(np.float64)
+        acc = float(np.mean(pred_labels == y_np))
+        loss_history.append(loss.item())
+        acc_history.append(acc)
+
+    final_preds = model(Tensor(X_np, requires_grad=False)).data
+    final_acc = float(np.mean((final_preds >= 0.5).astype(np.float64) == y_np))
+
+    return {
+        "init_mode": init_mode,
+        "epochs": epochs,
+        "initial_loss": loss_history[0],
+        "loss_epoch_50": loss_history[min(49, len(loss_history) - 1)],
+        "final_loss": loss_history[-1],
+        "final_accuracy": final_acc,
+        "loss_history": loss_history,
+        "acc_history": acc_history,
+        "predictions": final_preds.reshape(-1).tolist(),
+    }
+
+
+def main() -> int:
+    _configure_utf8()
+    result = train_xor(init_mode="he", epochs=100, lr=0.05, hidden_dim=16, seed=42)
+
+    print("=" * 64)
+    print("  XOR Training Verification (He Init + Adam, 100 Epochs)")
+    print("=" * 64)
+    for ep in [1, 20, 40, 60, 80, 100]:
+        print(
+            f"  Epoch {ep:3d} | Loss: {result['loss_history'][ep - 1]:.6f} "
+            f"| Acc: {result['acc_history'][ep - 1] * 100:5.1f}%"
+        )
+
+    print("\n  Final Predictions:")
+    X_np, y_np = make_xor_dataset()
+    for x_row, y_true, y_pred in zip(X_np, y_np.reshape(-1), result["predictions"]):
+        print(f"   Input {x_row.astype(int).tolist()} -> Pred: {y_pred:.4f} (Target: {int(y_true)})")
+
+    passed = result["final_loss"] < 0.1 or result["final_accuracy"] >= 0.95
+    print("\n  Status:", "PASS" if passed else "FAIL")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+################################################################################
+# FILE: experiment_init.py
+################################################################################
+"""Initialization comparison experiment (Zero vs Random vs He vs Xavier) with figure generation."""
+
+from __future__ import annotations
+
+import os
+import sys
+from typing import Any, Dict
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+from train_xor import train_xor
+
+
+def _configure_utf8_and_fonts() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+    plt.rcParams["font.family"] = ["Malgun Gothic", "NanumGothic", "DejaVu Sans"]
+    plt.rcParams["axes.unicode_minus"] = False
+
+
+def run_init_experiment(
+    epochs: int = 100,
+    lr: float = 0.05,
+    hidden_dim: int = 16,
+    seed: int = 42,
+    save_path: str = "figures/init_comparison_xor.png",
+) -> Dict[str, Any]:
+    """Compare Zero, Random, He, and Xavier initializations on XOR and save figure."""
+    _configure_utf8_and_fonts()
+    os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+
+    modes = ["zero", "random", "he", "xavier"]
+    results: Dict[str, Dict[str, Any]] = {}
+    for mode in modes:
+        results[mode] = train_xor(
+            init_mode=mode,
+            epochs=epochs,
+            lr=lr,
+            hidden_dim=hidden_dim,
+            seed=seed,
+        )
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), dpi=180)
+    styles = {
+        "zero": ("#D62728", "--", "Zero Init (대칭성 붕괴 실패)"),
+        "random": ("#FF7F0E", "-.", "Random Init N(0, 1)"),
+        "he": ("#1F77B4", "-", "He Init (ReLU 최적)"),
+        "xavier": ("#2CA02C", ":", "Xavier Init (선택 비교)"),
+    }
+    epoch_axis = np.arange(1, epochs + 1)
+
+    ax_loss, ax_acc = axes
+    for mode in modes:
+        color, ls, label = styles[mode]
+        ax_loss.plot(
+            epoch_axis,
+            results[mode]["loss_history"],
+            color=color,
+            linestyle=ls,
+            linewidth=2.3,
+            label=label,
+        )
+        ax_acc.plot(
+            epoch_axis,
+            [a * 100.0 for a in results[mode]["acc_history"]],
+            color=color,
+            linestyle=ls,
+            linewidth=2.3,
+            label=label,
+        )
+
+    ax_loss.axvline(50, color="#666666", linestyle=":", linewidth=1.2, alpha=0.8)
+    ax_loss.text(51.5, 0.23, "50 Epoch 기준선", fontsize=9, color="#444444")
+    ax_loss.axhline(0.1, color="#1F77B4", linestyle="--", linewidth=1.0, alpha=0.5)
+    ax_loss.text(2, 0.106, "목표 기준 (Loss < 0.1)", fontsize=8.5, color="#1F77B4")
+    ax_loss.set_title("초기화 전략별 XOR 학습 손실(MSE Loss) 변화", fontsize=12, fontweight="bold")
+    ax_loss.set_xlabel("Epoch")
+    ax_loss.set_ylabel("MSE Loss")
+    ax_loss.set_ylim(-0.02, 0.35)
+    ax_loss.grid(True, alpha=0.3)
+    ax_loss.legend(loc="upper right", fontsize=9)
+
+    ax_acc.axhline(95.0, color="#2CA02C", linestyle="--", linewidth=1.0, alpha=0.6)
+    ax_acc.text(2, 96.0, "목표 기준 (95% 이상)", fontsize=8.5, color="#2CA02C")
+    ax_acc.set_title("초기화 전략별 XOR 정확도(Accuracy) 변화", fontsize=12, fontweight="bold")
+    ax_acc.set_xlabel("Epoch")
+    ax_acc.set_ylabel("Accuracy (%)")
+    ax_acc.set_ylim(0, 108)
+    ax_acc.grid(True, alpha=0.3)
+    ax_acc.legend(loc="lower right", fontsize=9)
+
+    fig.suptitle(
+        "가중치 초기화 비교 실험: Zero vs Random vs He (+Xavier)",
+        fontsize=14,
+        fontweight="bold",
+        y=1.01,
+    )
+    plt.tight_layout()
+    fig.savefig(save_path, bbox_inches="tight", dpi=180)
+    plt.close(fig)
+
+    return results
+
+
+def main() -> int:
+    _configure_utf8_and_fonts()
+    results = run_init_experiment()
+
+    print("=" * 74)
+    print("  Initialization Comparison Report (Zero vs Random vs He vs Xavier)")
+    print("=" * 74)
+    print(f"  {'Init':<10s} | {'Init Loss':>10s} | {'Ep50 Loss':>10s} | {'Ep100 Loss':>10s} | {'Final Acc':>9s}")
+    print("-" * 74)
+    for mode, res in results.items():
+        print(
+            f"  {mode:<10s} | {res['initial_loss']:10.6f} | {res['loss_epoch_50']:10.6f} "
+            f"| {res['final_loss']:10.6f} | {res['final_accuracy'] * 100:8.1f}%"
+        )
+
+    zero_failed = abs(results["zero"]["initial_loss"] - results["zero"]["loss_epoch_50"]) < 1e-6
+    he_passed = results["he"]["final_loss"] < 0.1 and results["he"]["final_accuracy"] >= 0.95
+    print("-" * 74)
+    print(f"  Zero Init symmetry failure reproduced (50 Ep no decrease): {zero_failed}")
+    print(f"  He Init XOR convergence (< 0.1 loss & >= 95% acc):        {he_passed}")
+    print("  Saved figure: figures/init_comparison_xor.png")
+    return 0 if (zero_failed and he_passed) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+################################################################################
+# FILE: train_mnist.py
+################################################################################
+"""MNIST 1-Epoch classification script using raw UBYTE parser and NumPy AutoGrad."""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from typing import Any, Dict, List
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+from src.data import DataLoader, load_mnist
+from src.layer import CrossEntropyLoss, Linear, ReLU, Sequential
+from src.optimizer import Adam
+from src.tensor import Tensor
+
+
+def _configure_utf8_and_fonts() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+    plt.rcParams["font.family"] = ["Malgun Gothic", "NanumGothic", "DejaVu Sans"]
+    plt.rcParams["axes.unicode_minus"] = False
+
+
+def evaluate_accuracy(model: Sequential, X: np.ndarray, y: np.ndarray, batch_size: int = 256) -> float:
+    """Compute top-1 classification accuracy in mini-batches."""
+    correct = 0
+    total = X.shape[0]
+    for start in range(0, total, batch_size):
+        x_batch = Tensor(X[start : start + batch_size], requires_grad=False)
+        logits = model(x_batch).data
+        preds = np.argmax(logits, axis=1)
+        correct += int(np.sum(preds == y[start : start + batch_size]))
+    return correct / total
+
+
+def train_mnist_one_epoch(
+    data_dir: str = "data/mnist",
+    batch_size: int = 128,
+    hidden_dim: int = 128,
+    lr: float = 0.003,
+    seed: int = 42,
+    save_figure: bool = True,
+    figure_path: str = "figures/mnist_training_curve.png",
+) -> Dict[str, Any]:
+    """Train a 2-layer MLP on MNIST for 1 epoch and evaluate test accuracy."""
+    _configure_utf8_and_fonts()
+    t0 = time.perf_counter()
+
+    X_train, y_train, X_test, y_test = load_mnist(
+        data_dir=data_dir,
+        normalize=True,
+        flatten=True,
+        auto_download=True,
+    )
+    loader = DataLoader(X_train, y_train, batch_size=batch_size, shuffle=True, seed=seed)
+
+    model = Sequential(
+        Linear(784, hidden_dim, init="he", seed=seed),
+        ReLU(),
+        Linear(hidden_dim, 10, init="he", seed=seed + 1),
+    )
+    criterion = CrossEntropyLoss()
+    optimizer = Adam(model.parameters(), lr=lr)
+
+    step_losses: List[float] = []
+    eval_steps: List[int] = []
+    eval_accs: List[float] = []
+
+    for step, (x_np, y_np) in enumerate(loader, start=1):
+        logits = model(Tensor(x_np, requires_grad=False))
+        loss = criterion(logits, y_np)
+
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        step_losses.append(loss.item())
+        if step == 1 or step % 100 == 0 or step == len(loader):
+            acc = evaluate_accuracy(model, X_test, y_test)
+            eval_steps.append(step)
+            eval_accs.append(acc)
+
+    elapsed = time.perf_counter() - t0
+    final_test_acc = eval_accs[-1]
+
+    if save_figure:
+        os.makedirs(os.path.dirname(figure_path) or ".", exist_ok=True)
+        fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.8), dpi=180)
+        steps_x = np.arange(1, len(step_losses) + 1)
+
+        axes[0].plot(steps_x, step_losses, color="#1F77B4", alpha=0.35, label="Mini-batch Loss")
+        window = 15
+        if len(step_losses) >= window:
+            smooth = np.convolve(step_losses, np.ones(window) / window, mode="valid")
+            axes[0].plot(
+                steps_x[window - 1 :],
+                smooth,
+                color="#0D47A1",
+                linewidth=2.2,
+                label="이동 평균 Loss (15-step)",
+            )
+        axes[0].set_title("MNIST 1-Epoch 미니배치 Cross-Entropy Loss", fontsize=11.5, fontweight="bold")
+        axes[0].set_xlabel("Iteration (Mini-batch Step)")
+        axes[0].set_ylabel("Cross-Entropy Loss")
+        axes[0].grid(True, alpha=0.3)
+        axes[0].legend()
+
+        axes[1].plot(
+            eval_steps,
+            [a * 100.0 for a in eval_accs],
+            marker="o",
+            color="#2CA02C",
+            linewidth=2.3,
+            label="Test Accuracy (%)",
+        )
+        axes[1].axhline(80.0, color="#D62728", linestyle="--", linewidth=1.2, label="합격 기준 (80%)")
+        for sx, sa in zip(eval_steps, eval_accs):
+            axes[1].annotate(
+                f"{sa * 100:.1f}%",
+                (sx, sa * 100.0),
+                textcoords="offset points",
+                xytext=(0, 8),
+                ha="center",
+                fontsize=8.5,
+            )
+        axes[1].set_title("MNIST 1-Epoch 테스트 정확도 추이", fontsize=11.5, fontweight="bold")
+        axes[1].set_xlabel("Iteration (Mini-batch Step)")
+        axes[1].set_ylabel("Test Accuracy (%)")
+        axes[1].set_ylim(0, 105)
+        axes[1].grid(True, alpha=0.3)
+        axes[1].legend(loc="lower right")
+
+        fig.suptitle(
+            f"MNIST 1-Epoch 학습 결과 (최종 테스트 정확도: {final_test_acc * 100:.2f}%)",
+            fontsize=13.5,
+            fontweight="bold",
+            y=1.01,
+        )
+        plt.tight_layout()
+        fig.savefig(figure_path, bbox_inches="tight", dpi=180)
+        plt.close(fig)
+
+    return {
+        "train_samples": int(X_train.shape[0]),
+        "test_samples": int(X_test.shape[0]),
+        "num_steps": len(step_losses),
+        "initial_loss": step_losses[0],
+        "final_loss": step_losses[-1],
+        "test_accuracy": final_test_acc,
+        "elapsed_sec": elapsed,
+        "eval_checkpoints": list(zip(eval_steps, eval_accs)),
+        "figure_path": figure_path if save_figure else None,
+    }
+
+
+def main() -> int:
+    _configure_utf8_and_fonts()
+    print("=" * 66)
+    print("  MNIST 1-Epoch Training (Pure NumPy AutoGrad + UBYTE Parser)")
+    print("=" * 66)
+
+    result = train_mnist_one_epoch()
+    for step, acc in result["eval_checkpoints"]:
+        print(f"  Step {step:4d}/{result['num_steps']} | Test Accuracy: {acc * 100:6.2f}%")
+
+    print("-" * 66)
+    print(f"  Initial Loss  : {result['initial_loss']:.4f}")
+    print(f"  Final Loss    : {result['final_loss']:.4f}")
+    print(f"  Test Accuracy : {result['test_accuracy'] * 100:.2f}% (Target >= 80.0%)")
+    print(f"  Elapsed Time  : {result['elapsed_sec']:.2f}s")
+    print(f"  Saved Figure  : {result['figure_path']}")
+    passed = result["test_accuracy"] >= 0.80
+    print(f"  Status        : {'PASS' if passed else 'FAIL'}")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
