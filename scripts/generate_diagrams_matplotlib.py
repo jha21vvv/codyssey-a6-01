@@ -439,6 +439,111 @@ def diagram_05_broadcasting_unbroadcast(out_dir: str) -> str:
     return path
 
 
+def diagram_06_linear_relu_sigmoid_2d(out_dir: str) -> str:
+    x = np.linspace(-5.0, 5.0, 400)
+    y_linear = 2.0 * x + 1.0
+    y_relu = np.maximum(0.0, x)
+    y_sigmoid = 1.0 / (1.0 + np.exp(-x))
+
+    fig, axes = plt.subplots(1, 3, figsize=(14.5, 4.8), dpi=180)
+
+    # 1. Linear
+    ax = axes[0]
+    ax.axhline(0, color="#90A4AE", linewidth=1.0)
+    ax.axvline(0, color="#90A4AE", linewidth=1.0)
+    ax.plot(x, y_linear, color="#1565C0", linewidth=2.6, label="y = 2x + 1")
+    pts_x = [-2.0, 0.0, 2.0]
+    pts_y = [2.0 * v + 1.0 for v in pts_x]
+    ax.scatter(pts_x, pts_y, color="#D32F2F", zorder=5, s=45)
+    for px, py in zip(pts_x, pts_y):
+        ax.annotate(
+            f"({px:g}, {py:g})",
+            (px, py),
+            textcoords="offset points",
+            xytext=(8, -14 if px >= 0 else 8),
+            fontsize=8.8,
+            fontweight="bold",
+            color="#B71C1C",
+        )
+    ax.set_title("① Linear (선형 함수)\ny = w·x + b  (예: 2x + 1)", fontsize=11.5, fontweight="bold", color="#0D47A1")
+    ax.set_xlabel("입력 x")
+    ax.set_ylabel("출력 y")
+    ax.set_xlim(-5, 5)
+    ax.set_ylim(-10, 12)
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper left", fontsize=9)
+    ax.text(
+        0.0, -8.5,
+        "항상 곧은 직선!\n(몇 층을 쌓아도 직선 1개와 같음)",
+        ha="center", fontsize=8.5, color="#37474F",
+        bbox=dict(boxstyle="round,pad=0.3", facecolor="#E3F2FD", edgecolor="#90CAF9"),
+    )
+
+    # 2. ReLU
+    ax = axes[1]
+    ax.axhline(0, color="#90A4AE", linewidth=1.0)
+    ax.axvline(0, color="#90A4AE", linewidth=1.0)
+    ax.plot(x, y_relu, color="#EF6C00", linewidth=2.6, label="y = max(0, x)")
+    pts_x = [-3.0, 0.0, 3.0]
+    pts_y = [max(0.0, v) for v in pts_x]
+    ax.scatter(pts_x, pts_y, color="#D32F2F", zorder=5, s=45)
+    ax.annotate("(-3, 0)\n음수는 0으로 끔!", (-3.0, 0.0), textcoords="offset points", xytext=(0, 12), ha="center", fontsize=8.5, fontweight="bold", color="#B71C1C")
+    ax.annotate("(0, 0) 꺾임점", (0.0, 0.0), textcoords="offset points", xytext=(10, -16), fontsize=8.5, fontweight="bold", color="#B71C1C")
+    ax.annotate("(3, 3)\n양수는 통과!", (3.0, 3.0), textcoords="offset points", xytext=(-18, 10), ha="center", fontsize=8.5, fontweight="bold", color="#B71C1C")
+    ax.set_title("② ReLU (은닉층 활성화)\ny = max(0, x)", fontsize=11.5, fontweight="bold", color="#E65100")
+    ax.set_xlabel("입력 x")
+    ax.set_ylabel("출력 y")
+    ax.set_xlim(-5, 5)
+    ax.set_ylim(-1.2, 5.5)
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper left", fontsize=9)
+    ax.text(
+        0.0, 4.5,
+        "0에서 딱 꺾이는 스위치!\n→ 꺾인 경계선(비선형) 학습 가능",
+        ha="center", fontsize=8.5, color="#37474F",
+        bbox=dict(boxstyle="round,pad=0.3", facecolor="#FFF3E0", edgecolor="#FFCC80"),
+    )
+
+    # 3. Sigmoid
+    ax = axes[2]
+    ax.axhline(0, color="#90A4AE", linewidth=1.0)
+    ax.axvline(0, color="#90A4AE", linewidth=1.0)
+    ax.axhline(1.0, color="#2E7D32", linestyle="--", linewidth=1.0, alpha=0.6)
+    ax.axhline(0.5, color="#78909C", linestyle=":", linewidth=1.0, alpha=0.7)
+    ax.plot(x, y_sigmoid, color="#2E7D32", linewidth=2.6, label="y = 1 / (1 + e^(-x))")
+    pts_x = [-4.0, 0.0, 4.0]
+    pts_y = [1.0 / (1.0 + np.exp(-v)) for v in pts_x]
+    ax.scatter(pts_x, pts_y, color="#D32F2F", zorder=5, s=45)
+    ax.annotate("(-4, 0.02)", (-4.0, pts_y[0]), textcoords="offset points", xytext=(8, 10), fontsize=8.5, fontweight="bold", color="#B71C1C")
+    ax.annotate("(0, 0.50)", (0.0, 0.5), textcoords="offset points", xytext=(8, -14), fontsize=8.5, fontweight="bold", color="#B71C1C")
+    ax.annotate("(4, 0.98)", (4.0, pts_y[2]), textcoords="offset points", xytext=(-44, -18), fontsize=8.5, fontweight="bold", color="#B71C1C")
+    ax.set_title("③ Sigmoid (이진 분류 확률)\ny = 1 / (1 + e⁻ˣ)", fontsize=11.5, fontweight="bold", color="#1B5E20")
+    ax.set_xlabel("입력 x")
+    ax.set_ylabel("출력 y (확률 0 ~ 1)")
+    ax.set_xlim(-5, 5)
+    ax.set_ylim(-0.12, 1.18)
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper left", fontsize=8.8)
+    ax.text(
+        -0.3, 0.14,
+        "어떤 숫자든 0~1 사이 S자로 압축!\n→ 예/아니오(XOR) 확률 출력용",
+        ha="center", fontsize=8.5, color="#37474F",
+        bbox=dict(boxstyle="round,pad=0.3", facecolor="#E8F5E9", edgecolor="#A5D6A7"),
+    )
+
+    fig.suptitle(
+        "6. Linear vs ReLU vs Sigmoid — 2차원 함수 그래프 한눈에 비교",
+        fontsize=14,
+        fontweight="bold",
+        y=1.02,
+    )
+    plt.tight_layout()
+    path = os.path.join(out_dir, "06_linear_relu_sigmoid_2d.png")
+    fig.savefig(path, bbox_inches="tight", dpi=180)
+    plt.close(fig)
+    return path
+
+
 def main() -> int:
     _setup_style()
     out_dir = "diagrams"
@@ -450,6 +555,7 @@ def main() -> int:
         diagram_03_gradient_checking(out_dir),
         diagram_04_weight_init_variance(out_dir),
         diagram_05_broadcasting_unbroadcast(out_dir),
+        diagram_06_linear_relu_sigmoid_2d(out_dir),
     ]
     print("Generated Matplotlib diagrams:")
     for p in paths:
