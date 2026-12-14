@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codyssey A6-01 — 3개월 차 주니어 완전정복 인터랙티브 가이드</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --ink: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --accent: #ea580c;
+      --accent-soft: #fff7ed;
+      --success: #16a34a;
+      --success-soft: #f0fdf4;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --border: #e2e8f0;
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+      background: radial-gradient(circle at top right, #1e293b, #0f172a 70%);
+      color: var(--ink);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+    }
+
+    /* Top progress bar */
+    .progress-track {
+      height: 5px;
+      background: rgba(255, 255, 255, 0.12);
+      width: 100%;
+      flex-shrink: 0;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #38bdf8, #3b82f6, #818cf8);
+      width: 8%;
+      transition: width 0.3s ease;
+    }
+
+    /* Header bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 24px;
+      color: #e2e8f0;
+      font-size: 13.5px;
+      flex-shrink: 0;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+    }
+    .pill {
+      background: rgba(59, 130, 246, 0.25);
+      border: 1px solid rgba(96, 165, 250, 0.45);
+      color: #bfdbfe;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .top-btn {
+      background: rgba(255, 255, 255, 0.1);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      transition: background 0.18s;
+    }
+    .top-btn:hover { background: rgba(255, 255, 255, 0.2); }
+
+    /* Main stage */
+    .stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px 24px 12px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .slide {
+      display: none;
+      width: 100%;
+      max-width: 1180px;
+      height: 100%;
+      max-height: 700px;
+      background: var(--surface);
+      border-radius: 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      padding: 34px 42px;
+      overflow-y: auto;
+      user-select: text;
+      animation: fadeSlide 0.25s ease-out;
+    }
+    .slide.active { display: flex; flex-direction: column; gap: 16px; }
+
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Typography inside slide */
+    .slide-tag {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: var(--primary);
+      background: var(--primary-soft);
+      padding: 4px 11px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    h1 { font-size: 36px; line-height: 1.25; color: #0f172a; }
+    h2 { font-size: 25px; line-height: 1.3; color: #0f172a; }
+    h3 { font-size: 16.5px; color: #1e293b; margin-bottom: 6px; }
+    p, li { font-size: 14.5px; line-height: 1.6; color: #334155; }
+    ul { padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.92em;
+    }
+
+    /* Grids & cards */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+
+    .card {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .card.blue { background: var(--primary-soft); border-color: #bfdbfe; }
+    .card.orange { background: var(--accent-soft); border-color: #fed7aa; }
+    .card.green { background: var(--success-soft); border-color: #bbf7d0; }
+    .card.red { background: var(--danger-soft); border-color: #fecaca; }
+
+    .metric-val { font-size: 28px; font-weight: 900; color: var(--primary); margin: 4px 0; }
+    .metric-label { font-size: 12.5px; color: var(--muted); font-weight: 700; }
+
+    .callout {
+      border-left: 4px solid var(--primary);
+      background: var(--primary-soft);
+      padding: 12px 16px;
+      border-radius: 0 12px 12px 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: #1e3a8a;
+    }
+    .callout.warn {
+      border-left-color: var(--accent);
+      background: var(--accent-soft);
+      color: #7c2d12;
+    }
+    .callout.ok {
+      border-left-color: var(--success);
+      background: var(--success-soft);
+      color: #14532d;
+    }
+
+    .img-box {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px;
+      text-align: center;
+    }
+    .img-box img {
+      max-width: 100%;
+      max-height: 300px;
+      object-fit: contain;
+      border-radius: 8px;
+      display: block;
+      margin: 0 auto;
+    }
+    .img-box.tall img { max-height: 360px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      background: #fff;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    th, td {
+      padding: 8px 11px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    th { background: #f1f5f9; color: #0f172a; font-weight: 800; }
+
+    .code-flow {
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.55;
+      padding: 14px 16px;
+      border-radius: 12px;
+      white-space: pre-wrap;
+    }
+
+    /* Interactive widgets */
+    .widget-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .step-btn {
+      background: #e2e8f0;
+      color: #0f172a;
+      border: none;
+      padding: 7px 14px;
+      border-radius: 9px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .step-btn.active, .step-btn:hover {
+      background: var(--primary);
+      color: #fff;
+    }
+    .step-btn.danger.active { background: var(--danger); color: #fff; }
+    .step-btn.ok.active { background: var(--success); color: #fff; }
+
+    .pixel-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 54px);
+      gap: 6px;
+      margin: 8px 0;
+    }
+    .px {
+      width: 54px;
+      height: 54px;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 14px;
+      border: 2px solid #cbd5e1;
+    }
+    .px.on { background: #1e293b; color: #f8fafc; border-color: #3b82f6; }
+    .px.off { background: #f1f5f9; color: #64748b; }
+
+    /* Cover slide special */
+    .cover {
+      justify-content: center;
+      background: linear-gradient(135deg, #ffffff 0%, #eff6ff 55%, #f8fafc 100%);
+    }
+
+    /* Bottom controls */
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 24px 14px;
+      color: #cbd5e1;
+      flex-shrink: 0;
+    }
+    .nav-group { display: flex; align-items: center; gap: 10px; }
+    .nav-btn {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      padding: 8px 18px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 13.5px;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    .nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .nav-btn:not(:disabled):hover { opacity: 0.9; }
+    .dots { display: flex; gap: 6px; align-items: center; }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.25);
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .dot.active { width: 24px; border-radius: 99px; background: #38bdf8; }
+
+    /* TOC Drawer */
+    .toc-drawer {
+      position: fixed;
+      top: 52px;
+      right: 24px;
+      width: 340px;
+      max-height: calc(100vh - 120px);
+      overflow-y: auto;
+      background: #1e293b;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      z-index: 50;
+      display: none;
+    }
+    .toc-drawer.open { display: block; }
+    .toc-item {
+      display: flex;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      color: #e2e8f0;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .toc-item:hover { background: rgba(255, 255, 255, 0.1); }
+    .toc-item.active { background: #2563eb; color: #fff; font-weight: 700; }
+
+    @media (max-width: 860px) {
+      .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+      .slide { padding: 22px; }
+      h1 { font-size: 26px; }
+      h2 { font-size: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="pill">Codyssey A6-01</span>
+      <span>3개월 차 주니어 완전정복 인터랙티브 가이드</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="slideCounter" style="font-weight:700; color:#93c5fd;">01 / 12</span>
+      <button class="top-btn" onclick="toggleToc()">📑 목차</button>
+      <button class="top-btn" onclick="toggleFullscreen()">⛶ 전체화면</button>
+    </div>
+  </header>
+
+  <aside class="toc-drawer" id="tocDrawer"></aside>
+
+  <main class="stage">
+    <!-- SLIDE 1: COVER -->
+    <section class="slide cover active" data-title="표지 — 순수 NumPy 미니 PyTorch">
+      <span class="slide-tag">INTERACTIVE STUDY DECK · PURE NUMPY</span>
+      <h1>🌱 순수 NumPy로 직접 만든<br>미니 딥러닝 프레임워크 완전정복</h1>
+      <p style="font-size:17px; color:#334155; max-width:860px;">
+        PyTorch / TensorFlow 없이 <b>오직 파이썬 + NumPy</b>만으로 자동 미분(AutoGrad) 엔진을 조립하고,
+        <b>구현 → 검증(Gradient Checking) → 실험(초기화 & MNIST)</b>까지 한눈에 이해하는 웹 프레젠테이션입니다.
+      </p>
+      <div class="grid-4" style="margin-top:10px;">
+        <div class="card blue">
+          <div class="metric-label">기울기 검증 최대 오차</div>
+          <div class="metric-val">3.36e-10</div>
+          <p style="font-size:12.5px;">기준 1e-7 대비 약 300배 정밀</p>
+        </div>
+        <div class="card green">
+          <div class="metric-label">XOR (He Init, 100 Ep)</div>
+          <div class="metric-val" style="color:var(--success);">100.0%</div>
+          <p style="font-size:12.5px;">최종 MSE Loss 0.000310</p>
+        </div>
+        <div class="card orange">
+          <div class="metric-label">MNIST 1-Epoch 테스트</div>
+          <div class="metric-val" style="color:var(--accent);">95.76%</div>
+          <p style="font-size:12.5px;">원본 UBYTE 직접 파싱 (~5초)</p>
+        </div>
+        <div class="card">
+          <div class="metric-label">Offline 단위 테스트</div>
+          <div class="metric-val" style="color:#0f172a;">26 / 26</div>
+          <p style="font-size:12.5px;">통과율 100% (0.2초, Mock)</p>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:6px;">
+        💡 <b>조작법</b>: 키보드 <code>←</code> <code>→</code> 또는 <code>Space</code> 키로 슬라이드를 넘기고, 중간중간 나오는 <b>체험 버튼</b>을 직접 눌러보세요!
+      </div>
+    </section>
+
+    <!-- SLIDE 2: WHAT DID WE BUILD -->
+    <section class="slide" data-title="1. 도대체 우리가 뭘 만든 건가요?">
+      <span class="slide-tag">01 · BIG PICTURE</span>
+      <h2>도대체 우리가 뭘 만든 건가요? (자동차 비유)</h2>
+      <div class="callout">
+        평소 PyTorch를 쓰는 게 <b>완성된 자동차 액셀(<code>loss.backward()</code>)만 밟는 것</b>이라면,
+        이번 프로젝트는 <b>엔진(<code>Tensor</code>)·변속기(<code>AutoGrad</code>)·바퀴(<code>Linear/ReLU</code>)·운전대(<code>Adam</code>)·검사기(<code>grad_check</code>)까지 직접 조립</b>해 시동을 건 것입니다.
+      </div>
+      <div class="grid-2">
+        <div class="img-box tall">
+          <img src="../diagrams/01_framework_architecture.png" alt="프레임워크 전체 아키텍처" />
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="card blue">
+            <h3>1. 구현 — 나만의 미니 PyTorch (<code>src/</code>)</h3>
+            <p>숫자 계산 → 자동 오답 계산(<code>AutoGrad</code>) → 레이어·초기화 4종 → 옵티마이저(<code>SGD/Adam</code>) → MNIST UBYTE 파서</p>
+          </div>
+          <div class="card orange">
+            <h3>2. 검증 — 기울기 건강검진기 (<code>gradient_check.py</code>)</h3>
+            <p>우리가 짠 미분 공식에 버그가 없는지 단순 산수(수치 미분)와 비교해 오차 <code>3.36e-10</code>으로 무결성 증명</p>
+          </div>
+          <div class="card green">
+            <h3>3. 실험 — 학습 & 실패 재현</h3>
+            <p><code>Zero Init</code> 학습 실패 재현 + <code>He Init</code>으로 <b>XOR 100%</b> & <b>MNIST 95.76%</b> 달성</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: NEURAL NETWORK ARCHITECTURE -->
+    <section class="slide" data-title="2. 실제 신경망 구조 (MNIST & XOR)">
+      <span class="slide-tag">02 · MODEL ARCHITECTURE</span>
+      <h2>실제로 어떤 신경망을 몇 층 쌓아 학습시켰나요?</h2>
+      <div class="grid-2">
+        <div>
+          <h3>📷 MNIST 손글씨 0~9 분류 — 2층 MLP (<code>784 → 128 → 10</code>)</h3>
+          <div class="code-flow">[28×28 사진] → 펴서 [784개 숫자] (128장씩 묶음)
+  │ ① Linear(784 → 128) : 연립 일차식 128개 (W1: 100,352개)
+  │ ② ReLU              : 음수는 0으로 끄고 양수만 통과 (0 ~ ∞)
+  │ ③ Linear(128 → 10)  : 연립 일차식 10개 (숫자 0~9 점수)
+  ▼ ④ CrossEntropyLoss  : 내부 Softmax로 0~1 확률 변환 & 채점
+  ▼ ⑤ backward() + Adam(lr=0.003).step() → 469스텝(1 Epoch)</div>
+          <div class="callout warn" style="margin-top:10px;">
+            ⚠️ <b>혼동 주의!</b> 미니배치 <code>128장</code>과 1층 특징 감지기 <code>128개</code>는 <b>우연히 같은 별개 숫자</b>입니다! (<code>64장</code>과 <code>256개</code>로 바꿔도 OK)
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="card blue">
+            <h3>🧐 "특징 감지기 128개"란?</h3>
+            <p>각자 784칸 채점표를 1장씩 들고 <b>"위 가로선 있나?", "동그라미 있나?"</b>처럼 모양 조각 1개씩만 감시하는 <b>심사위원 128명</b>입니다. 2층이 128명 보고서를 모아 0~9 최종 판정을 내립니다.</p>
+          </div>
+          <div class="card green">
+            <h3>🧩 왜 128장씩 묶나요? (미니배치)</h3>
+            <p>❌ 사진 128장을 뭉개 평균 사진 1장을 만드는 게 아닙니다!<br>
+            ✅ <b>128장을 각각 따로 채점(L1~L128)</b>한 뒤, <b>벌점 평균</b>으로 가중치를 딱 1번 고쳐 악필 1장에 흔들리지 않고 빠르게 학습합니다.</p>
+          </div>
+          <div class="card">
+            <h3>⚡ XOR 2층 MLP (<code>2 → 16 → 1</code>)</h3>
+            <p><code>Linear(2→16) → ReLU → Linear(16→1) → Sigmoid → MSELoss</code><br>
+            4개 문제를 100바퀴 돌려 초기화 4종(Zero/Random/He/Xavier) 비교!</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: LINEAR / RELU / SIGMOID & LOSSES -->
+    <section class="slide" data-title="3. Linear · ReLU · Sigmoid & 손실 함수">
+      <span class="slide-tag">03 · LAYERS & LOSSES</span>
+      <h2>각 층의 2차원 그래프와 손실 함수 역할 비교</h2>
+      <div class="img-box">
+        <img src="../diagrams/06_linear_relu_sigmoid_2d.png" alt="Linear ReLU Sigmoid 2D 그래프" />
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>🔧 활성화 함수 선택 기준</h3>
+          <ul>
+            <li><b>Linear</b>: 곧은 직선 (실제 채점표 <code>W, b</code>가 들어있는 곳)</li>
+            <li><b>ReLU</b>: 0에서 꺾여 음수 차단 (<code>0 ~ ∞</code>) → <b>복잡한 곡선 학습 가능!</b></li>
+            <li><b>Sigmoid</b>: <code>0 ~ 1</code> S자 확률 → <b>XOR 이진 분류</b> 마지막 층</li>
+            <li><b>Softmax</b>: 10개 합이 1인 확률 → <b>MNIST <code>CrossEntropyLoss</code></b> 내부</li>
+          </ul>
+        </div>
+        <div class="card blue">
+          <h3>🎯 손실 함수는 모델 끝에 딱 1개만!</h3>
+          <table>
+            <thead><tr><th>손실 함수</th><th>쓰인 곳</th><th>계산 특징</th></tr></thead>
+            <tbody>
+              <tr><td><b>MSELoss</b></td><td><b>XOR</b> (회귀/이진)</td><td><code>(추측 - 정답)²</code> 평균</td></tr>
+              <tr><td><b>CrossEntropy</b></td><td><b>MNIST 0~9</b> (분류)</td><td>정답 확률 낮으면 <code>-log(p)</code> 큰 벌점</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: INTERACTIVE 2x2 HANDWRITTEN 7 -->
+    <section class="slide" data-title="4. [체험] 4칸 손글씨 '7' 1스텝 학습">
+      <span class="slide-tag">04 · INTERACTIVE WALKTHROUGH</span>
+      <h2>🧮 직접 눌러보는 초미니 4칸(2×2) 손글씨 '7' 학습 체험</h2>
+      <div class="widget-bar" id="sevenBtns">
+        <button class="step-btn active" onclick="renderSeven(0)">준비: 사진 & 엉터리 채점표</button>
+        <button class="step-btn" onclick="renderSeven(1)">STEP 1: 순전파 (문제 풀기)</button>
+        <button class="step-btn" onclick="renderSeven(2)">STEP 2: 채점 (벌점 Loss)</button>
+        <button class="step-btn" onclick="renderSeven(3)">STEP 3: 역전파 (수정 지시서)</button>
+        <button class="step-btn" onclick="renderSeven(4)">STEP 4: 채점표 고치기</button>
+        <button class="step-btn ok" onclick="renderSeven(5)">STEP 5: 다시 풀기 (결과!)</button>
+      </div>
+      <div class="grid-2" style="align-items:stretch;">
+        <div class="card">
+          <h3>2×2 초미니 숫자 '7' (목표 점수 = 1.0)</h3>
+          <div style="display:flex; gap:24px; align-items:center; margin-top:8px;">
+            <div>
+              <div style="font-size:12px; color:#64748b; font-weight:700;">입력 픽셀 x</div>
+              <div class="pixel-grid">
+                <div class="px on">x1=1<span style="font-size:10px;">칠함</span></div>
+                <div class="px on">x2=1<span style="font-size:10px;">칠함</span></div>
+                <div class="px off">x3=0<span style="font-size:10px;">배경</span></div>
+                <div class="px on">x4=1<span style="font-size:10px;">칠함</span></div>
+              </div>
+            </div>
+            <div style="flex:1;">
+              <div style="font-size:12px; color:#64748b; font-weight:700; margin-bottom:6px;">현재 채점표 상태</div>
+              <table id="sevenTable">
+                <thead><tr><th>파라미터</th><th>값 (data)</th><th>수정지시 (grad)</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="card blue" id="sevenExplain" style="display:flex; flex-direction:column; justify-content:center; gap:10px;"></div>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: COMPUTATIONAL GRAPH -->
+    <section class="slide" data-title="5. 동적 계산 그래프 & 연쇄 법칙">
+      <span class="slide-tag">05 · AUTOGRAD ENGINE</span>
+      <h2>동적 계산 그래프 & 연쇄 법칙 (<code>loss.backward()</code> 내부)</h2>
+      <div class="img-box">
+        <img src="../diagrams/02_computational_graph_autograd.png" alt="동적 계산 그래프" />
+      </div>
+      <div class="grid-3">
+        <div class="card blue">
+          <h3>① 순전파 (파란 실선)</h3>
+          <p><code>x=2, w=3 → u=6 → +b(1)=7 → L=49</code><br>연산할 때마다 결과 <code>Tensor</code> 안에 부모(<code>_prev</code>)와 미분 공식(<code>_backward</code>)을 기록합니다.</p>
+        </div>
+        <div class="card orange">
+          <h3>② 위상 정렬 (<code>build_topo</code>)</h3>
+          <p>반복형 DFS 스택으로 <code>[x, w, u, b, z, L]</code> 순서를 만듭니다. (재귀 한도 <code>RecursionError</code> 원천 방지)</p>
+        </div>
+        <div class="card red">
+          <h3>③ 역순 전파 (빨간 점선)</h3>
+          <p><code>L → z(14) → u,b(14) → w(28), x(42)</code><br>거꾸로 도미노를 쓰러뜨리며 10만 개 가중치의 수정 지시서를 <b>단 1번</b>에 채웁니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: GRADIENT CHECKING (INTERACTIVE) -->
+    <section class="slide" data-title="6. [체험] Gradient Checking (기울기 검산)">
+      <span class="slide-tag">06 · VERIFICATION</span>
+      <h2>Gradient Checking — 파란 박스(공식) vs 주황 박스(무식한 검산)</h2>
+      <div class="grid-2">
+        <div class="img-box">
+          <img src="../diagrams/03_gradient_checking_flow.png" alt="기울기 검증 파이프라인" />
+          <p style="font-size:12.5px; color:#475569; margin-top:6px;">
+            역전파 코드는 버그가 나도 빨간 에러가 안 뜹니다 → 학습 전 <b>수치 미분(±1e-5)</b>으로 먼저 검산!
+          </p>
+        </div>
+        <div class="card">
+          <h3>🧪 직접 비교 체험: <code>f(w) = w³</code> (현재 <code>w = 2.0</code>)</h3>
+          <div class="widget-bar" style="margin-top:8px;">
+            <button class="step-btn ok active" id="gcOkBtn" onclick="renderGC(false)">✅ 정상 공식 코딩 (3 * w²)</button>
+            <button class="step-btn danger" id="gcBugBtn" onclick="renderGC(true)">🐛 버그 코딩 (제곱 빼먹음: 3 * w)</button>
+          </div>
+          <div id="gcBox" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 8: BROADCASTING & UNBROADCAST -->
+    <section class="slide" data-title="7. 브로드캐스팅 & unbroadcast (왜 합인가?)">
+      <span class="slide-tag">07 · BROADCASTING</span>
+      <h2>브로드캐스팅(방송)과 <code>unbroadcast</code> 숫자 증명</h2>
+      <div class="img-box">
+        <img src="../diagrams/05_broadcasting_unbroadcast.png" alt="브로드캐스팅 언브로드캐스팅" />
+      </div>
+      <div class="grid-2">
+        <div class="card blue">
+          <h3>📢 브로드캐스팅이 좋은 이유 3가지</h3>
+          <ul>
+            <li><b>코드 1줄</b>: 사진이 1장이든 128장이든 <code>x @ W1 + b1</code> 그대로!</li>
+            <li><b>메모리 절약</b>: 1줄만 저장하고 128줄 있는 척 계산</li>
+            <li><b>초고속</b>: 파이썬 <code>for</code>문 없이 C-레벨 벡터 병렬 덧셈</li>
+          </ul>
+        </div>
+        <div class="card orange">
+          <h3>🧮 왜 <code>unbroadcast</code>는 평균이 아니라 합(<code>sum</code>)?</h3>
+          <p style="font-size:13.5px;">
+            문제 2개(<code>x1=1→4</code>, <code>x2=2→6</code>), <code>예측 = x + b</code> (<code>b=0</code>):<br>
+            ① <code>MSELoss</code>가 이미 <code>÷2</code> 해서 내려보냄 → 기울기 <code>[-3, -4]</code><br>
+            ② 진짜 미분 정답 = <b><code>-7</code></b> → ✅ <code>sum(-3,-4)=-7</code> / ❌ <code>mean=-3.5</code><br>
+            ③ <code>b = 0 - 0.5×(-7) = +3.5</code> → 벌점 <b><code>12.5 → 0.25</code></b> 급감!
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 9: INITIALIZATION EXPERIMENT -->
+    <section class="slide" data-title="8. 초기화 비교 실험 (Zero vs Random vs He)">
+      <span class="slide-tag">08 · EXPERIMENT REPORT</span>
+      <h2>가중치 초기화 비교: Zero 실패 재현 vs He 고속 수렴</h2>
+      <div class="img-box">
+        <img src="../figures/init_comparison_xor.png" alt="초기화 비교 그래프" />
+      </div>
+      <table>
+        <thead>
+          <tr><th>초기화 전략</th><th>Ep 1 Loss</th><th>Ep 50 Loss</th><th>Ep 100 Loss</th><th>정확도</th><th>핵심 원인</th></tr>
+        </thead>
+        <tbody>
+          <tr style="background:#fef2f2;">
+            <td><b>Zero Init</b></td><td>0.250000</td><td><b>0.250000</b></td><td>0.250000</td><td>50.0%</td><td>모든 뉴런이 똑같이 0 → 분업 불가(대칭성 실패)</td>
+          </tr>
+          <tr>
+            <td><b>Random N(0,1)</b></td><td>0.412644</td><td>0.042734</td><td>0.005242</td><td>100.0%</td><td>폭이 너무 커 Sigmoid 평평한 구간에 갇혀 초반 느림</td>
+          </tr>
+          <tr style="background:#eff6ff;">
+            <td><b>He Init (최적)</b></td><td>0.283654</td><td><b>0.009060</b></td><td><b>0.000310</b></td><td><b>100.0%</b></td><td><code>√(2/n_in)</code>로 ReLU 절반 차단 보정 → 가장 빠름!</td>
+          </tr>
+          <tr>
+            <td><b>Xavier Init</b></td><td>0.253857</td><td>0.010582</td><td>0.001712</td><td>100.0%</td><td>Sigmoid/Tanh 최적 (ReLU에선 He보다 근소하게 느림)</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- SLIDE 10: DEEP NETWORK & EIGENVALUES -->
+    <section class="slide" data-title="9. 깊은 망 & 선형대수 고유값(λ^L)">
+      <span class="slide-tag">09 · VANISHING & EXPLODING</span>
+      <h2>왜 깊은 신경망에서 <code>He Init</code>이 필수인가? (고유값 연결)</h2>
+      <div class="img-box">
+        <img src="../diagrams/04_weight_init_variance.png" alt="6층 ReLU 분산 변화" />
+      </div>
+      <div class="grid-3">
+        <div class="card orange">
+          <h3>🔊 확성기 6대 비유</h3>
+          <p>확성기 1대(XOR)는 볼륨을 대충 틀어도 들리지만, <b>6대를 연결</b>하면 볼륨이 조금만 커도 <b>하울링(폭주 = NaN)</b>이 납니다.</p>
+        </div>
+        <div class="card red">
+          <h3>📐 행렬 거듭제곱과 고유값 (λᴸ)</h3>
+          <p>6층 통과 = <code>x W₁W₂…W₆</code>.<br>
+          <b>Random (λ&gt;1)</b>: <code>8⁶=262,144</code>배 폭주!<br>
+          <b>너무 작음 (λ&lt;1)</b>: <code>0.5⁶=0.015</code> 소실!</p>
+        </div>
+        <div class="card blue">
+          <h3>🎯 He Init의 핵심 (λ ≈ 1.0)</h3>
+          <p><code>√(2/n_in)</code>으로 층마다 배율을 딱 <b><code>1.0</code></b>에 맞춰 <code>1.0⁶ = 1.0</code>! 6층 끝까지 신호가 안정적으로 살아남습니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 11: MNIST 1-EPOCH RESULT -->
+    <section class="slide" data-title="10. MNIST 1-Epoch 분류 결과 (95.76%)">
+      <span class="slide-tag">10 · MNIST BENCHMARK</span>
+      <h2>순수 NumPy + 원본 UBYTE 파서로 1 Epoch 만에 95.76% 달성!</h2>
+      <div class="img-box">
+        <img src="../figures/mnist_training_curve.png" alt="MNIST 1-Epoch 학습 곡선" />
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <h3>📦 원본 바이너리 직접 해독</h3>
+          <p><code>torchvision</code> 없이 <code>gzip</code> + <code>struct.unpack("&gt;IIII")</code>로 앞 16바이트 송장(<code>2051, 60000, 28, 28</code>)을 읽어 0.3초 만에 파싱!</p>
+        </div>
+        <div class="card green">
+          <h3>📈 빠른 수렴 추이</h3>
+          <p>Step 1: <b>37.25%</b> → Step 100: <b>92.07%</b> (이미 기준 80% 돌파!) → Step 469(1 Epoch 끝): <b>95.76%</b></p>
+        </div>
+        <div class="card blue">
+          <h3>⚡ 순수 NumPy 속도</h3>
+          <p>60,000장 학습 + 10,000장 평가 전 과정을 순수 NumPy CPU 연산만으로 약 <b>5초</b> 만에 완료!</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 12: INTERACTIVE ZERO_GRAD & SUMMARY -->
+    <section class="slide" data-title="11. [체험] zero_grad() & 최종 정리">
+      <span class="slide-tag">11 · Q&amp;A &amp; WRAP-UP</span>
+      <h2>마지막 핵심 Q&amp;A — <code>zero_grad()</code> 변천 체험 & 요약</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>🧽 왜 매번 <code>optimizer.zero_grad()</code>를 부르나요?</h3>
+          <div class="widget-bar" style="margin-top:8px;">
+            <button class="step-btn ok active" id="zgOnBtn" onclick="renderZG(true)">✅ zero_grad() 호출 (정상)</button>
+            <button class="step-btn danger" id="zgOffBtn" onclick="renderZG(false)">❌ zero_grad() 생략 (버그!)</button>
+          </div>
+          <div id="zgTableBox"></div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="card blue">
+            <h3>🔍 왜 <code>float64</code>를 썼나요?</h3>
+            <p><code>float32</code>(1cm 일반 자)는 소수점 7자리부터 반올림되어 <code>1e-7</code> 검산 통과 불가 → <code>float64</code>(초정밀 자, 16자리)로 <code>3.36e-10</code> 달성!</p>
+          </div>
+          <div class="card orange">
+            <h3>📐 <code>ReLU</code>의 <code>x=0</code> 꺾임점은?</h3>
+            <p>모서리 포함 왼쪽은 <code>0</code>, 오른쪽은 <code>1</code>로 약속하고, 검산 테스트할 때만 모서리에서 떨어진 값(<code>|x| ≥ 0.3</code>)을 사용합니다.</p>
+          </div>
+          <div class="callout ok">
+            🎉 <b>완전정복 완료!</b> 이제 터미널에서 <code>python scripts/verify_requirements.py --json</code> 한 줄로 모든 요구사항 통과를 직접 확인해 보세요!
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div style="font-size:12.5px; color:#94a3b8;">← / → 키로 이동 · study/3개월차_주니어_완전정복_가이드_PPT.html</div>
+    <div class="dots" id="dots"></div>
+    <div class="nav-group">
+      <button class="nav-btn" id="prevBtn" onclick="go(-1)">← 이전</button>
+      <button class="nav-btn" id="nextBtn" onclick="go(1)">다음 →</button>
+    </div>
+  </footer>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll(".slide"));
+    const total = slides.length;
+    let current = 0;
+
+    // Build TOC & dots
+    const tocDrawer = document.getElementById("tocDrawer");
+    const dotsEl = document.getElementById("dots");
+
+    slides.forEach((s, idx) => {
+      const num = String(idx + 1).padStart(2, "0");
+      const title = s.dataset.title || `슬라이드 ${num}`;
+
+      const item = document.createElement("div");
+      item.className = "toc-item";
+      item.innerHTML = `<span style="opacity:.65;font-family:monospace;">${num}</span><span>${title}</span>`;
+      item.onclick = () => { goTo(idx); toggleToc(false); };
+      tocDrawer.appendChild(item);
+
+      const dot = document.createElement("div");
+      dot.className = "dot";
+      dot.title = `${num}. ${title}`;
+      dot.onclick = () => goTo(idx);
+      dotsEl.appendChild(dot);
+    });
+
+    function updateUI() {
+      slides.forEach((s, i) => s.classList.toggle("active", i === current));
+      Array.from(tocDrawer.children).forEach((el, i) => el.classList.toggle("active", i === current));
+      Array.from(dotsEl.children).forEach((el, i) => el.classList.toggle("active", i === current));
+
+      document.getElementById("slideCounter").textContent =
+        `${String(current + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`;
+      document.getElementById("progressFill").style.width = `${((current + 1) / total) * 100}%`;
+      document.getElementById("prevBtn").disabled = current === 0;
+      document.getElementById("nextBtn").disabled = current === total - 1;
+    }
+
+    function go(delta) { goTo(current + delta); }
+    function goTo(idx) {
+      if (idx < 0 || idx >= total) return;
+      current = idx;
+      updateUI();
+    }
+
+    function toggleToc(force) {
+      if (typeof force === "boolean") tocDrawer.classList.toggle("open", force);
+      else tocDrawer.classList.toggle("open");
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); go(1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
+      else if (e.key === "Home") goTo(0);
+      else if (e.key === "End") goTo(total - 1);
+      else if (e.key === "Escape") toggleToc(false);
+    });
+
+    // Interactive Widget 1: 4-pixel handwritten '7'
+    const sevenStates = [
+      {
+        rows: [
+          ["w1 (칠해진 칸)", "0.10", "-"],
+          ["w2 (칠해진 칸)", "-0.20", "-"],
+          ["w3 (검은 배경)", "0.50", "-"],
+          ["w4 (칠해진 칸)", "0.20", "-"],
+          ["b (기본점수)", "0.00", "-"],
+        ],
+        html: `<h3>🎯 출발 상태</h3>
+          <p>2×2 초미니 숫자 '7' 사진 <code>x = [1, 1, 0, 1]</code>이 들어왔습니다. 진짜 '7'이므로 <b>목표 점수는 1.0점</b>입니다.</p>
+          <p>아직 아무것도 안 배워서 채점표 <code>w</code>가 엉터리 숫자들로 채워져 있습니다. 위 버튼을 순서대로 눌러보세요!</p>`
+      },
+      {
+        rows: [
+          ["w1 (×1)", "0.10", "-"],
+          ["w2 (×1)", "-0.20", "-"],
+          ["w3 (×0)", "0.50", "-"],
+          ["w4 (×1)", "0.20", "-"],
+          ["b (+1)", "0.00", "-"],
+        ],
+        html: `<h3>▶ STEP 1. 순전파 (문제 풀기)</h3>
+          <p><code>z = (1×0.1) + (1×-0.2) + (0×0.5) + (1×0.2) + 0.0 = <b>0.10점</b></code></p>
+          <p>AI의 첫 대답: <i>"음... 0.10점짜리 7 같아!"</i><br>정답 <code>1.0점</code>보다 한참 모자랍니다!</p>`
+      },
+      {
+        rows: [
+          ["w1", "0.10", "-"],
+          ["w2", "-0.20", "-"],
+          ["w3", "0.50", "-"],
+          ["w4", "0.20", "-"],
+          ["b", "0.00", "-"],
+        ],
+        html: `<h3>▶ STEP 2. 채점 (벌점 Loss 계산)</h3>
+          <p>틀린 차이 = <code>0.10 - 1.00 = -0.90</code></p>
+          <p>MSE 벌점 = <code>(-0.90)² = <b style="color:#dc2626;">0.81점</b></code> (목표는 0.00점!)</p>
+          <p>이제 이 0.81 벌점을 줄이기 위해 어느 칸을 고칠지 계산할 차례입니다.</p>`
+      },
+      {
+        rows: [
+          ["w1 (x1=1)", "0.10", "<b style='color:#2563eb;'>-1.80</b>"],
+          ["w2 (x2=1)", "-0.20", "<b style='color:#2563eb;'>-1.80</b>"],
+          ["w3 (x3=0)", "0.50", "<b style='color:#64748b;'>0.00 (무관!)</b>"],
+          ["w4 (x4=1)", "0.20", "<b style='color:#2563eb;'>-1.80</b>"],
+          ["b", "0.00", "<b style='color:#2563eb;'>-1.80</b>"],
+        ],
+        html: `<h3>▶ STEP 3. 역전파 (AutoGrad 수정 지시서)</h3>
+          <p>① 벌점 → 예측점수: <code>2 × (0.1 - 1.0) = -1.80</code></p>
+          <p>② 각 칸에 픽셀 밝기 <code>x</code>를 곱함: 칠해진 1·2·4번 칸은 <b><code>-1.80</code></b>("올려!"), 검은 배경 3번 칸은 <code>-1.8×0 = <b>0.00</b></code>("건드리지 마!")</p>`
+      },
+      {
+        rows: [
+          ["w1", "<b style='color:#16a34a;'>+0.28 (↑)</b>", "-1.80"],
+          ["w2", "<b style='color:#16a34a;'>-0.02 (↑)</b>", "-1.80"],
+          ["w3", "0.50 (유지)", "0.00"],
+          ["w4", "<b style='color:#16a34a;'>+0.38 (↑)</b>", "-1.80"],
+          ["b", "<b style='color:#16a34a;'>+0.18 (↑)</b>", "-1.80"],
+        ],
+        html: `<h3>▶ STEP 4. 채점표 고치기 (<code>lr = 0.1</code>)</h3>
+          <p>공식: <code>새 값 = 옛날 값 - 0.1 × grad</code></p>
+          <p>마이너스×마이너스=플러스가 되어 <b>글씨가 칠해진 1·2·4번 칸과 b만 0.18씩 상승</b>하고, <b>배경 3번 칸은 그대로 유지</b>됩니다!</p>`
+      },
+      {
+        rows: [
+          ["w1", "+0.28", "완료"],
+          ["w2", "-0.02", "완료"],
+          ["w3", "0.50", "완료"],
+          ["w4", "+0.38", "완료"],
+          ["b", "+0.18", "완료"],
+        ],
+        html: `<h3>🎉 STEP 5. 다시 풀기 — 25배 개선!</h3>
+          <p>새 예측: <code>z = 0.28 - 0.02 + 0 + 0.38 + 0.18 = <b style="color:#16a34a;">0.82점!!</b></code></p>
+          <p>새 벌점: <code>(0.82 - 1.0)² = <b style="color:#16a34a;">0.0324점</b></code> (기존 0.81 → <b>25분의 1로 급감!</b>)</p>`
+      }
+    ];
+
+    function renderSeven(step) {
+      const btns = document.querySelectorAll("#sevenBtns .step-btn");
+      btns.forEach((b, i) => b.classList.toggle("active", i === step));
+      const state = sevenStates[step];
+      const tbody = document.querySelector("#sevenTable tbody");
+      tbody.innerHTML = state.rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
+      document.getElementById("sevenExplain").innerHTML = state.html;
+    }
+
+    // Interactive Widget 2: Gradient Checking
+    function renderGC(isBuggy) {
+      document.getElementById("gcOkBtn").classList.toggle("active", !isBuggy);
+      document.getElementById("gcBugBtn").classList.toggle("active", isBuggy);
+      const ga = isBuggy ? 6.0 : 12.0;
+      const gn = 12.0000000001;
+      const rel = Math.abs(ga - gn) / (Math.abs(ga) + Math.abs(gn) + 1e-12);
+      const pass = rel <= 1e-7;
+      document.getElementById("gcBox").innerHTML = `
+        <div class="card blue" style="padding:10px 14px;">
+          <b>🔵 파란 박스 (AutoGrad 공식)</b>: ${isBuggy ? "<code>3 * w</code> (버그!)" : "<code>3 * w²</code>"} → <b>${ga.toFixed(10)}</b>
+        </div>
+        <div class="card orange" style="padding:10px 14px;">
+          <b>🟠 주황 박스 (수치 미분 ±0.00001)</b>: <code>((2.00001)³ - (1.99999)³) / 0.00002</code> → <b>${gn.toFixed(10)}</b>
+        </div>
+        <div class="card ${pass ? "green" : "red"}" style="padding:10px 14px;">
+          <b>🩷 판정 결과</b>: 상대 오차 = <b>${rel.toExponential(2)}</b> (기준 ≤ 1e-7)<br>
+          → <b>${pass ? "✅ PASS! 파란 박스 공식은 100% 정상입니다." : "❌ FAIL! 역전파 공식 버그 즉시 적발!"}</b>
+        </div>
+      `;
+    }
+
+    // Interactive Widget 3: zero_grad
+    function renderZG(useZeroGrad) {
+      document.getElementById("zgOnBtn").classList.toggle("active", useZeroGrad);
+      document.getElementById("zgOffBtn").classList.toggle("active", !useZeroGrad);
+      if (useZeroGrad) {
+        document.getElementById("zgTableBox").innerHTML = `
+          <table>
+            <thead><tr><th>단계</th><th>w.grad</th><th>w.data</th></tr></thead>
+            <tbody>
+              <tr><td>1번 문제 (+2 지시)</td><td>0 → +2.0</td><td>10.0 → 8.0</td></tr>
+              <tr style="background:#f0fdf4;"><td><b>zero_grad() 지우개</b></td><td><b>+2.0 → 0.0</b></td><td>8.0</td></tr>
+              <tr><td>2번 문제 (-1 지시 → 올려!)</td><td>0 → -1.0</td><td><b style="color:#16a34a;">8.0 → 9.0 (정상!)</b></td></tr>
+            </tbody>
+          </table>`;
+      } else {
+        document.getElementById("zgTableBox").innerHTML = `
+          <table>
+            <thead><tr><th>단계</th><th>w.grad</th><th>w.data</th></tr></thead>
+            <tbody>
+              <tr><td>1번 문제 (+2 지시)</td><td>0 → +2.0</td><td>10.0 → 8.0</td></tr>
+              <tr style="background:#fef2f2;"><td><b>지우개 생략!</b></td><td><b style="color:#dc2626;">+2.0 잔존!</b></td><td>8.0</td></tr>
+              <tr><td>2번 문제 (-1 지시)</td><td>+2 + (-1) = <b style="color:#dc2626;">+1.0 (오염!)</b></td><td><b style="color:#dc2626;">8.0 → 7.0 (거꾸로!)</b></td></tr>
+            </tbody>
+          </table>`;
+      }
+    }
+
+    // Init
+    updateUI();
+    renderSeven(0);
+    renderGC(false);
+    renderZG(true);
+  </script>
+</body>
+</html>
